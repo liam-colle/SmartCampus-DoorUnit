@@ -144,6 +144,23 @@ that does not match a recent tap of ours, or is older than 10 s, is ignored. A c
 newer cards present a random UID that changes on every tap; those cannot be enrolled. Not tested on a real NFC reader (the emulator has
 none): the logic is covered by `CardAccessTest`, the antenna itself needs a Famoco or any phone with NFC.
 
+## Access control mode
+
+The console can switch a door unit linked to a room between showing the room and controlling access to it. In access control mode the screen
+asks for a card and answers "Access granted" or "Access refused" with the reason; announcements and night sleep are left out, emergencies still
+take over the screen.
+
+- **The server decides while it answers.** When it is out of reach, or silent for 3 s, the unit decides from the copy of the rules the server
+  signed (`access.acl.sync`, checked against the pinned server key, again at each start). Once the copy expires every card is refused. The
+  passages decided alone are kept on the terminal and handed over when the link returns (`AccessPoint`, tested against the server's rules and a
+  signature made by the server's code).
+- **The menu has to be asked for**, because here a card means "let me in": extras menu, **Staff menu**, then the card. Announcements work as before.
+- Going back to the room screen deletes the copy of the rules.
+- **A terminal drives no lock.** It says yes or no; opening a door needs the access unit (`SmartCampus-DoorAccess`) or a relay it controls. Free
+  exit and fire release must be wired in hardware in any case.
+- **Limitations.** Offline, a card withdrawn after the last copy was sent still passes until the copy expires. A card is known by its serial number,
+  which can be cloned.
+
 ## Android versions
 
 The minimum is Android 6 (API 23), the first version where the Keystore signs with ECDSA. What that took:
@@ -152,7 +169,8 @@ parameters (a test checks them against the platform's curve); `java.time` is bac
 QR scanner pins an older zxing core; and before Android 11 the kiosk mode sets the hide flags again whenever the system
 clears them. Android 6 shows a one-time "Viewing full screen" tip the first time the app goes full screen.
 Checked on an API 23 emulator: provisioning, key fetch, enrollment, handshake, status, announcement, clock and the
-emergency alarm (an active alarm-stream track at the test volume).
+emergency alarm (an active alarm-stream track at the test volume). Access control mode (switch from the console, signed rules received and
+stored, offline screen in portrait) was checked on API 23 and 34 emulators; no card could be presented there.
 
 ## Tests
 
