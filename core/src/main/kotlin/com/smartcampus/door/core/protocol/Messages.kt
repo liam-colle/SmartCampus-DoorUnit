@@ -1,7 +1,9 @@
 package com.smartcampus.door.core.protocol
 
+import com.smartcampus.door.core.access.Passage
 import com.smartcampus.door.core.util.B64
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -9,6 +11,7 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -197,6 +200,12 @@ object CardOutcome {
 @Serializable
 data class MenuStatus(val key: String, val label: String, val color: String, val icon: String)
 
+/** What a door unit is used as, as the server names it. */
+object DoorModes {
+    const val DISPLAY = "display"
+    const val ACCESS = "access"
+}
+
 /** What the server offers the person whose card opened the menu. */
 @Serializable
 data class CardMenu(val statuses: List<MenuStatus> = emptyList(), val canRevoke: Boolean = false, val canAnnounce: Boolean = false)
@@ -277,7 +286,19 @@ sealed interface ServerMessage {
     /** The other side's voice, 16 kHz mono 16-bit PCM. */
     class CallAudio(override val id: String, val callId: String, val pcm: ByteArray) : ServerMessage
 
-    /** A valid command for another kind of device (e.g. access.acl.sync): acknowledged, not acted on. */
+    /** Switches this unit between showing its room and controlling access to it (see [DoorModes]). */
+    data class DoorModeSet(override val id: String, val mode: String) : ServerMessage
+
+    /** The signed copy of the access rules, for the times the server cannot be asked. [document] is JSON text, signed as is. */
+    data class AccessAclSync(override val id: String, val document: String, val signature: String) : ServerMessage
+
+    /** The answer to a card presented to an access point ([ref] is the id of the `event.badge`). Not a command. */
+    data class AccessResult(override val id: String, val ref: String, val granted: Boolean, val reason: String, val name: String?) : ServerMessage
+
+    /** The server stored these offline passages: the unit may forget them. Not a command. */
+    data class AccessEventsAck(override val id: String, val ids: List<String>) : ServerMessage
+
+    /** A valid command for another kind of device (e.g. carousel.set): acknowledged, not acted on. */
     data class Ignored(override val id: String, val type: String) : ServerMessage
 }
 
@@ -346,6 +367,16 @@ private fun decode(id: String, type: String, payload: JsonObject): ServerMessage
             ok = payload["ok"]!!.jsonPrimitive.boolean,
             error = payload["error"]?.jsonPrimitive?.contentOrNull,
         )
+        "door.mode.set" -> ServerMessage.DoorModeSet(id, payload.getValue("mode").jsonPrimitive.content)
+        "access.acl.sync" -> ServerMessage.AccessAclSync(id, payload.getValue("document").jsonPrimitive.content, payload.getValue("signature").jsonPrimitive.content)
+        "access.result" -> ServerMessage.AccessResult(
+            id,
+            ref = payload.getValue("ref").jsonPrimitive.content,
+            granted = payload.getValue("granted").jsonPrimitive.boolean,
+            reason = payload.getValue("reason").jsonPrimitive.content,
+            name = payload["name"]?.jsonPrimitive?.contentOrNull,
+        )
+        "access.events.ack" -> ServerMessage.AccessEventsAck(id, payload.getValue("ids").jsonArray.map { it.jsonPrimitive.content })
         "live.start" -> ServerMessage.LiveStart(id, payload["streamId"]!!.jsonPrimitive.content, payload["from"]?.jsonPrimitive?.contentOrNull.orEmpty())
         "live.chunk" -> ServerMessage.LiveChunk(id, payload["streamId"]!!.jsonPrimitive.content, runCatching { B64.decode(payload["data"]!!.jsonPrimitive.content) }.getOrDefault(ByteArray(0)))
         "live.end" -> ServerMessage.LiveEnd(id, payload["streamId"]!!.jsonPrimitive.content)
@@ -385,10 +416,19 @@ fun nackPayload(ref: String, reason: String): JsonObject = buildJsonObject {
 fun statePayload(state: JsonObject): JsonObject = buildJsonObject { put("state", state) }
 
 
-/** A card was presented to the reader. [badgeUid] is the serial number in upper-case hex; the server normalises it anyway. */
-fun badgePayload(badgeUid: String, atMs: Long): JsonObject = buildJsonObject {
+/**
+ * A card was presented to the reader. [badgeUid] is the serial number in upper-case hex; the server normalises it anyway.
+ * [forMenu] only matters in access control mode: the person asked for the terminal's menu, so the card opens no door.
+ */
+fun badgePayload(badgeUid: String, atMs: Long, forMenu: Boolean = false): JsonObject = buildJsonObject {
     put("badgeUid", badgeUid)
     put("at", atMs)
+    if (forMenu) put("intent", "menu")
+}
+
+/** Passages decided while the server was out of reach. */
+fun accessEventsPayload(passages: List<Passage>): JsonObject = buildJsonObject {
+    put("events", protocolJson.encodeToJsonElement(ListSerializer(Passage.serializer()), passages))
 }
 
 /** An action chosen in the maintenance menu. [status] is only for `status.set`. */

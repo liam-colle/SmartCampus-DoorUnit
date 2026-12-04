@@ -102,7 +102,7 @@ class DoorStateTest {
         val (status, seq) = parseServerMessage(frame("room.status.set", """{"roomId":"r","status":"free","label":"Free","color":"#00a86b","icon":"check"}"""))
         assertEquals(3, seq)
         assertEquals("Free", assertIs<ServerMessage.RoomStatusSet>(status).value.label)
-        assertIs<ServerMessage.Ignored>(parseServerMessage(frame("access.acl.sync", """{"rules":[]}""")).first)
+        assertIs<ServerMessage.Ignored>(parseServerMessage(frame("carousel.set", """{"scenes":[]}""")).first)
     }
 
     @Test
