@@ -119,6 +119,10 @@ fun DoorScreen(controller: DoorController) {
         Box(Modifier.fillMaxSize().background(Color.Black))
         return
     }
+    if (door.isAccessControl) {
+        AccessScreen(door, online, now, controller.accessRules)
+        return
+    }
     DoorContent(door, online, now, fonts)
 }
 

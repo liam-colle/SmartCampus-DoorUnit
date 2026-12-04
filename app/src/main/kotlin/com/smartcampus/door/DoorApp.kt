@@ -6,6 +6,10 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Process
 import com.smartcampus.door.core.DoorController
+import com.smartcampus.door.core.access.ACCESS_CLOCK_FILE
+import com.smartcampus.door.core.access.ACCESS_RULES_FILE
+import com.smartcampus.door.core.access.AccessPoint
+import com.smartcampus.door.core.access.PASSAGES_FILE
 import com.smartcampus.door.core.audio.AssetDownloader
 import com.smartcampus.door.core.crypto.DeviceIdentity
 import com.smartcampus.door.core.crypto.fingerprintOf
@@ -20,10 +24,12 @@ import com.smartcampus.door.core.storage.FileStorage
 import com.smartcampus.door.core.crypto.formatFingerprint
 import com.smartcampus.door.core.crypto.parseServerKey
 import com.smartcampus.door.core.util.B64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -115,14 +121,22 @@ class DoorApp : Application() {
         val identity: DeviceIdentity = AndroidKeystoreIdentity.loadOrCreate()
         val deviceId = checkNotNull(config.deviceId) { "an enrolled device has an id" }
         val assets = AssetDownloader(config.serverUrl, deviceId, identity, File(cacheDir, "audio"))
+        val serverKey = parseServerKey(B64.decode(config.serverPublicKey))
         val controller = DoorController(
             storage, assets, MediaPlayerAudio(), scope, AudioTrackAlarm(this),
             tones = ToneGeneratorCards(), live = AudioTrackLive(this), callPlayer = AudioTrackLive(this, voiceCall = true), microphone = AudioRecordMicrophone(),
+            access = AccessPoint(storage, serverKey, deviceId),
         )
-        val serverKey = parseServerKey(B64.decode(config.serverPublicKey))
         _phase.value = AppPhase.Running(controller)
 
         work = scope.launch {
+            launch {
+                while (true) {
+                    delay(HOUSEKEEPING_MS)
+                    // A link that just broke makes the send throw: the next round tries again.
+                    runCatching { controller.tick() }.onFailure { if (it is CancellationException) throw it }
+                }
+            }
             DeviceLink(config.serverUrl, deviceId, identity, serverKey).run { event ->
                 controller.onEvent(event)
                 if (event is LinkEvent.Disconnected && event.revoked) reset()
@@ -172,10 +186,13 @@ class DoorApp : Application() {
     fun reset() {
         work?.cancel()
         runCatching { AndroidKeystoreIdentity.delete() }
-        listOf("device.json", "state.json", "seen-ids.json").forEach(storage::delete)
+        listOf("device.json", "state.json", "seen-ids.json", ACCESS_RULES_FILE, ACCESS_CLOCK_FILE, PASSAGES_FILE).forEach(storage::delete)
         File(cacheDir, "audio").deleteRecursively()
         _phase.value = AppPhase.Provisioning()
     }
 }
 
 private const val RESTART_DELAY_MS = 1_000L
+
+/** How often the trusted time is moved on and unconfirmed passages are offered to the server again. */
+private const val HOUSEKEEPING_MS = 30_000L
