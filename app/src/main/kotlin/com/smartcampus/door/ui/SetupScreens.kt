@@ -75,6 +75,7 @@ private fun RunningScreen(phase: AppPhase.Running, app: DoorApp) {
     val card by controller.lastCard.collectAsState()
     val outcome by controller.actionOutcome.collectAsState()
     val intercom by controller.intercom.collectAsState()
+    val menuRequested by controller.menuRequested.collectAsState()
     var extrasOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -122,7 +123,7 @@ private fun RunningScreen(phase: AppPhase.Running, app: DoorApp) {
             onGoOffAir = controller::goOffAir,
             onClose = controller::cancelAnnouncement,
         )
-        extrasOpen || intercom.awaitingCard || intercom.choosingPeer -> ExtrasMenu(
+        extrasOpen || menuRequested || intercom.awaitingCard || intercom.choosingPeer -> ExtrasMenu(
             intercom = intercom,
             onIntercom = {
                 if (!app.hasMicrophonePermission()) app.askForMicrophone()
@@ -137,7 +138,9 @@ private fun RunningScreen(phase: AppPhase.Running, app: DoorApp) {
             },
             onCancelAnnounce = { controller.cancelAnnouncement(); extrasOpen = false },
             onDismissNotice = controller::dismissNotice,
-            onClose = { controller.cancelAnnouncement(); controller.closeCallList(); controller.dismissNotice(); extrasOpen = false },
+            onClose = { controller.cancelMenuRequest(); controller.cancelAnnouncement(); controller.closeCallList(); controller.dismissNotice(); extrasOpen = false },
+            onStaffMenu = if (door.isAccessControl) ({ controller.requestMenu(); extrasOpen = false }) else null,
+            awaitingMenuCard = menuRequested,
         )
         else -> ExtrasEntry(onOpen = { extrasOpen = true })
     }

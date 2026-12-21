@@ -1,5 +1,9 @@
 package com.smartcampus.door.core
 
+import com.smartcampus.door.core.access.AccessDocument
+import com.smartcampus.door.core.access.AccessPoint
+import com.smartcampus.door.core.access.AccessReasons
+import com.smartcampus.door.core.protocol.accessEventsPayload
 import com.smartcampus.door.core.audio.AssetSource
 import com.smartcampus.door.core.audio.AlarmPlayer
 import com.smartcampus.door.core.audio.AudioPlayer
@@ -86,6 +90,9 @@ private const val CARD_RESULT_MAX_AGE_MS = 10_000L
 /** Taps still waiting for an answer. Bounded so a server that never answers cannot grow the map. */
 private const val MAX_PENDING_TAPS = 16
 
+/** How long a card at an access point waits for the server before the unit decides from its own copy of the rules. */
+const val ACCESS_DECISION_TIMEOUT_MS = 3_000L
+
 /** Someone whose card the server accepted for the maintenance menu, and what the server lets them do. */
 data class MaintenanceSession(val name: String, val openedAt: Long, val menu: CardMenu = CardMenu())
 
@@ -93,7 +100,7 @@ data class MaintenanceSession(val name: String, val openedAt: Long, val menu: Ca
  * The last card presented and what the server made of it, for the screen that confirms the read.
  * [outcome] is the server's, or one of the two the unit makes up itself.
  */
-data class CardEvent(val outcome: String, val name: String?, val at: Long) {
+data class CardEvent(val outcome: String, val name: String?, val at: Long, val reason: String? = null, val offline: Boolean = false) {
     /** False while the server has not answered yet, or when it could not be asked. */
     val granted: Boolean get() = isAccessGranted(outcome)
 }
@@ -104,9 +111,13 @@ const val OUTCOME_OFFLINE = "offline"
 /** The card was read and the server has not answered yet. */
 const val OUTCOME_CHECKING = "checking"
 
-/** Outcomes that mean the card was accepted for something: the menu, a greeting, or registration. */
+/** In access control mode: the card may pass, or may not. [CardEvent.reason] says why. */
+const val OUTCOME_PASS_GRANTED = "pass.granted"
+const val OUTCOME_PASS_REFUSED = "pass.refused"
+
+/** Outcomes that mean the card was accepted for something: passage, the menu, a greeting, or registration. */
 fun isAccessGranted(outcome: String): Boolean =
-    outcome == CardOutcome.MAINTENANCE || outcome == CardOutcome.RECOGNISED || outcome == CardOutcome.CAPTURED
+    outcome == OUTCOME_PASS_GRANTED || outcome == CardOutcome.MAINTENANCE || outcome == CardOutcome.RECOGNISED || outcome == CardOutcome.CAPTURED
 
 /** What the server said about the last menu action; the menu shows it under the buttons. */
 data class ActionOutcome(val action: String, val ok: Boolean, val error: String?)
@@ -152,6 +163,8 @@ class DoorController(
     private val live: LivePlayer = NoLivePlayer,
     private val callPlayer: LivePlayer = NoLivePlayer,
     private val microphone: Microphone = NoMicrophone,
+    /** What access control mode needs. A unit built without it refuses every card in that mode. */
+    private val access: AccessPoint? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _door = MutableStateFlow(loadState())
@@ -173,6 +186,7 @@ class DoorController(
     private var directoryId: String? = null
     private var ringJob: Job? = null
     private var hearing = false
+    private val _menuRequested = MutableStateFlow(false)
     private val _fonts = MutableStateFlow<Map<String, File>>(emptyMap())
     private var fontsRequested: Map<String, ThemeFont> = emptyMap()
 
@@ -196,6 +210,12 @@ class DoorController(
     val lastCard: StateFlow<CardEvent?> = _lastCard.asStateFlow()
     val actionOutcome: StateFlow<ActionOutcome?> = _actionOutcome.asStateFlow()
 
+    /** True when the person asked for the menu of an access point and has not presented their card yet. */
+    val menuRequested: StateFlow<Boolean> = _menuRequested.asStateFlow()
+
+    /** The copy of the access rules held for outages, for the screen to say what an outage would do. */
+    val accessRules: AccessDocument? get() = access?.rules
+
     suspend fun onEvent(event: LinkEvent) {
         when (event) {
             is LinkEvent.Connected -> {
@@ -216,6 +236,8 @@ class DoorController(
                 endCall(null)
                 _intercom.update { it.copy(choosingPeer = false, peers = null) }
                 stopHearing()
+                // The cards still waiting will get no answer from this connection.
+                access?.waitingRefs()?.forEach { decideAlone(it) }
             }
             is LinkEvent.Message -> handle(event.message)
         }
@@ -224,7 +246,8 @@ class DoorController(
     /**
      * A card was read by the NFC antenna. The unit never decides by itself who may open the menu: it
      * forwards the serial number and waits for the server's `card.result`. Offline, the answer is
-     * simply "no", and the unit says so.
+     * simply "no", and the unit says so. In access control mode a card asks to pass, unless the menu
+     * or an announcement was asked for first, and an outage is answered from the signed rules.
      */
     suspend fun onCardRead(cardUid: String) {
         val now = clock()
@@ -233,6 +256,10 @@ class DoorController(
         if (previous != null && previous.first == cardUid && now - previous.second < TAP_DEBOUNCE_MS) return
 
         playTone(CardTone.READ)
+        val isAccessControl = _door.value.isAccessControl
+        val wantsMenu = _menuRequested.value || _intercom.value.awaitingCard
+        if (isAccessControl && !wantsMenu) return requestPassage(cardUid, now)
+        _menuRequested.value = false
         val sink = session
         if (sink == null) {
             _lastCard.value = CardEvent(OUTCOME_OFFLINE, null, now)
@@ -243,7 +270,81 @@ class DoorController(
         val id = newUlid(now)
         pendingTaps[id] = now
         while (pendingTaps.size > MAX_PENDING_TAPS) pendingTaps.remove(pendingTaps.keys.first())
-        sink.send("event.badge", badgePayload(cardUid, now), id)
+        sink.send("event.badge", badgePayload(cardUid, now, forMenu = isAccessControl), id)
+    }
+
+    // ---- access control ----
+
+    /** The next card opens the terminal's menu instead of asking to pass. */
+    fun requestMenu() {
+        _menuRequested.value = true
+    }
+
+    fun cancelMenuRequest() {
+        _menuRequested.value = false
+    }
+
+    /** Called regularly by the app: keeps the trusted time moving and retries passages the server has not confirmed. */
+    suspend fun tick() {
+        access?.rememberTime()
+        sendPassages()
+    }
+
+    /** While the server answers, it decides. When it cannot be asked, or does not answer in time, the unit does. */
+    private suspend fun requestPassage(cardUid: String, now: Long) {
+        val point = access
+        if (point == null) {
+            showPassage(granted = false, reason = AccessReasons.NO_CACHE, name = null, offline = true)
+            return
+        }
+        val id = newUlid(now)
+        point.hold(id, cardUid)
+        _lastCard.value = CardEvent(OUTCOME_CHECKING, null, now)
+        val sink = session ?: return decideAlone(id)
+        scope.launch {
+            delay(ACCESS_DECISION_TIMEOUT_MS)
+            decideAlone(id)
+        }
+        sink.send("event.badge", badgePayload(cardUid, point.now()), id)
+    }
+
+    private suspend fun decideAlone(ref: String) {
+        val point = access ?: return
+        val cardUid = point.take(ref) ?: return
+        val verdict = point.decideAlone(cardUid)
+        showPassage(verdict.granted, verdict.reason, name = null, offline = true)
+        // Still connected (the server was only slow): hand it over now.
+        sendPassages()
+    }
+
+    private fun showPassage(granted: Boolean, reason: String, name: String?, offline: Boolean) {
+        _lastCard.value = CardEvent(if (granted) OUTCOME_PASS_GRANTED else OUTCOME_PASS_REFUSED, name, clock(), reason, offline)
+        playTone(if (granted) CardTone.GRANTED else CardTone.DENIED)
+    }
+
+    /** Only an answer to a card still waiting counts: a late, repeated or invented one never lets anyone pass. */
+    private fun handleAccessResult(result: ServerMessage.AccessResult) {
+        if (access?.take(result.ref) == null) return
+        showPassage(result.granted, result.reason, result.name, offline = false)
+    }
+
+    private suspend fun sendPassages() {
+        val sink = session ?: return
+        val passages = access?.nextPassages().orEmpty()
+        if (passages.isNotEmpty()) sink.send("access.events", accessEventsPayload(passages), newUlid(clock()))
+    }
+
+    private suspend fun handleAccessRules(message: ServerMessage.AccessAclSync) {
+        if (message.id in seenIds) return acknowledge(message.id)
+        val point = access
+        val refusal = if (point == null) "this unit has no access control" else point.accept(message.document, message.signature)
+        remember(message.id)
+        if (refusal != null) {
+            session?.send("nack", nackPayload(message.id, refusal))
+            return
+        }
+        acknowledge(message.id)
+        report()
     }
 
     fun closeMaintenance() {
@@ -281,8 +382,9 @@ class DoorController(
 
     private fun handleCardResult(result: ServerMessage.CardResult) {
         val now = clock()
-        // Only an answer to a tap we made, and recent: anything else is replayed, forged or late.
-        val sentAt = pendingTaps.remove(result.ref) ?: return
+        // Only an answer to a tap we made, and recent: anything else is replayed, forged or late. A card presented at an
+        // access point gets this answer only when the server collected it for a registration instead.
+        val sentAt = pendingTaps.remove(result.ref) ?: (if (access?.take(result.ref) != null) now else return)
         if (now - sentAt > CARD_RESULT_MAX_AGE_MS) return
 
         val event = CardEvent(result.outcome, result.name, now)
@@ -320,11 +422,19 @@ class DoorController(
             is ServerMessage.CallIncoming -> return handleIncoming(message)
             is ServerMessage.CallState -> return handleCallState(message)
             is ServerMessage.CallAudio -> return if (message.callId == _intercom.value.call?.callId) callPlayer.write(message.pcm) else Unit
+            is ServerMessage.AccessResult -> return handleAccessResult(message)
+            is ServerMessage.AccessAclSync -> return handleAccessRules(message)
+            is ServerMessage.AccessEventsAck -> {
+                access?.forget(message.ids)
+                return sendPassages()
+            }
             else -> Unit
         }
         if (message is ServerMessage.SessionReady) {
+            access?.syncClock(message.serverTime)
             update(_door.value.withDesired(message.desired, message.serverTime, clock()))
             report()
+            sendPassages()
             return
         }
         if (message.id in seenIds) {
@@ -664,6 +774,11 @@ class DoorController(
             state.emergency?.let { put("emergency", it.emergencyId) }
             put("screen", if (state.isAsleep(now, zone)) "sleep" else "on")
             put("volume", state.audio.volume)
+            put("mode", state.mode)
+            if (state.isAccessControl) access?.let { point ->
+                point.rules?.let { put("rulesExpiresAt", it.expiresAt) }
+                put("pendingPassages", point.pendingPassages)
+            }
             state.theme?.let { put("themeId", it.id); put("themeVersion", it.version) }
             offlineSince?.let { put("offlineSince", it) }
         }
@@ -678,6 +793,11 @@ class DoorController(
         val pruned = state.withoutExpired(clock())
         val before = _door.value.emergency
         _door.value = pruned
+        if (!pruned.isAccessControl) {
+            // A room sign keeps no copy of who may enter.
+            access?.clearRules()
+            _menuRequested.value = false
+        }
         loadFonts(pruned.theme)
         if (before != pruned.emergency) {
             val current = pruned.emergency

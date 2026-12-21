@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Button
@@ -101,6 +102,9 @@ fun ExtrasMenu(
     onCancelAnnounce: () -> Unit,
     onDismissNotice: () -> Unit,
     onClose: () -> Unit,
+    /** Only for a unit in access control mode, where a card asks to pass: the menu has to be asked for first. */
+    onStaffMenu: (() -> Unit)? = null,
+    awaitingMenuCard: Boolean = false,
 ) {
     var touches by remember { mutableIntStateOf(0) }
     LaunchedEffect(touches) {
@@ -123,6 +127,11 @@ fun ExtrasMenu(
     ) {
         Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             when {
+                awaitingMenuCard -> {
+                    Text("Staff menu", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Hold your card against the reader to open the menu. It will not open the door.", fontSize = 18.sp)
+                    OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                }
                 intercom.awaitingCard -> {
                     Text("Announcement", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
                     Text("Hold your card against the reader to make an announcement.", fontSize = 18.sp)
@@ -153,6 +162,7 @@ fun ExtrasMenu(
                     intercom.callNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     ExtraButton("Intercom", Icons.Filled.Call, onClick = { onDismissNotice(); onIntercom() })
                     ExtraButton("Make an announcement", Icons.Filled.Mic, onClick = onAnnounce)
+                    onStaffMenu?.let { ExtraButton("Staff menu", Icons.Filled.Build, onClick = it) }
                     OutlinedButton(onClick = { onDismissNotice(); onClose() }, modifier = Modifier.fillMaxWidth()) { Text("Close") }
                 }
             }

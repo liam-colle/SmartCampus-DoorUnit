@@ -3,6 +3,7 @@ package com.smartcampus.door.core.state
 import com.smartcampus.door.core.protocol.Announcement
 import com.smartcampus.door.core.protocol.AudioSettings
 import com.smartcampus.door.core.protocol.DisplayConfig
+import com.smartcampus.door.core.protocol.DoorModes
 import com.smartcampus.door.core.protocol.Emergency
 import com.smartcampus.door.core.protocol.RegistrationWindow
 import com.smartcampus.door.core.protocol.Reservation
@@ -14,8 +15,10 @@ import com.smartcampus.door.core.protocol.Theme
 import com.smartcampus.door.core.protocol.protocolJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** How long the end-of-emergency notice stays when the server does not say. */
 const val END_NOTICE_MS = 120_000L
@@ -37,6 +40,8 @@ data class EndNotice(val emergencyId: String, val message: String, val shownAt: 
  */
 @Serializable
 data class DoorState(
+    /** What the console made of this unit: a room sign, or the reader that controls access to the room (see `DoorModes`). */
+    val mode: String = DoorModes.DISPLAY,
     val room: RoomInfo? = null,
     val status: RoomStatus? = null,
     val announcements: Map<String, Announcement> = emptyMap(),
@@ -56,6 +61,8 @@ data class DoorState(
     val clockOffsetMs: Long = 0,
     val lastSyncAt: Long? = null,
 ) {
+    val isAccessControl: Boolean get() = mode == DoorModes.ACCESS
+
     /** Announcements still valid at [deviceNowMs], most urgent first. */
     fun visibleAnnouncements(deviceNowMs: Long): List<Announcement> {
         val serverNow = deviceNowMs + clockOffsetMs
@@ -85,6 +92,8 @@ data class DoorState(
     fun withDesired(desired: JsonObject, serverTime: Long, deviceNowMs: Long): DoorState {
         fun <T> field(name: String, decode: (JsonObject) -> T): T? = desired[name]?.jsonObject?.let(decode)
         return copy(
+            // Complete state: a unit the server never switched has no mode in it, and shows its room.
+            mode = desired["mode"]?.jsonPrimitive?.contentOrNull ?: DoorModes.DISPLAY,
             room = field("room") { protocolJson.decodeFromJsonElement<RoomInfo>(it) } ?: room,
             status = field("roomStatus") { protocolJson.decodeFromJsonElement<RoomStatus>(it) } ?: status,
             config = field("displayConfig") { protocolJson.decodeFromJsonElement<DisplayConfig>(it) } ?: config,
@@ -112,6 +121,7 @@ data class DoorState(
     /** Applies one command. Commands that do not change what is shown (audio, ignored) return the state as is. */
     fun apply(message: ServerMessage, deviceNowMs: Long = System.currentTimeMillis()): DoorState =
         when (message) {
+            is ServerMessage.DoorModeSet -> copy(mode = message.mode)
             is ServerMessage.RoomStatusSet -> copy(status = message.value)
             is ServerMessage.RoomInfoSet -> copy(room = message.value)
             is ServerMessage.DisplayConfigSet -> copy(config = message.config)
@@ -152,5 +162,5 @@ data class DoorState(
 fun DoorState.localTime(deviceNowMs: Long, zone: java.time.ZoneId): java.time.LocalTime =
     java.time.LocalTime.ofInstant(java.time.Instant.ofEpochMilli(deviceNowMs + clockOffsetMs), zone)
 
-/** True while the night sleep window is on: the screen goes black. */
-fun DoorState.isAsleep(deviceNowMs: Long, zone: java.time.ZoneId): Boolean = config.sleep.contains(localTime(deviceNowMs, zone))
+/** True while the night sleep window is on: the screen goes black. A reader that controls access stays lit, to answer cards. */
+fun DoorState.isAsleep(deviceNowMs: Long, zone: java.time.ZoneId): Boolean = !isAccessControl && config.sleep.contains(localTime(deviceNowMs, zone))
