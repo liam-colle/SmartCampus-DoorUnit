@@ -120,7 +120,7 @@ fun DoorScreen(controller: DoorController) {
         return
     }
     if (door.isAccessControl) {
-        AccessScreen(door, online, now, controller.accessRules)
+        AccessScreen(door, online, now, controller.accessRules, fonts)
         return
     }
     DoorContent(door, online, now, fonts)
@@ -143,13 +143,13 @@ private fun DimWhileAsleep(asleep: Boolean, bright: Boolean) {
     }
 }
 
-private data class Palette(val background: Color, val surface: Color, val text: Color, val muted: Color)
+internal data class Palette(val background: Color, val surface: Color, val text: Color, val muted: Color)
 
 /**
  * The colours of the screen: the unit's display configuration, then the theme on top. A theme can force light or dark, and
  * can give any of the four colours; a colour it leaves out keeps the base of the mode.
  */
-private fun paletteFor(config: DisplayConfig, theme: ResolvedTheme): Palette {
+internal fun paletteFor(config: DisplayConfig, theme: ResolvedTheme): Palette {
     val dark = when (theme.mode) {
         "dark" -> true
         "light" -> false
@@ -167,7 +167,7 @@ private fun paletteFor(config: DisplayConfig, theme: ResolvedTheme): Palette {
 }
 
 /** The typeface of a theme's font family; null keeps the app's own. */
-private fun fontFamilyFor(name: String?): FontFamily? = when (name) {
+internal fun fontFamilyFor(name: String?): FontFamily? = when (name) {
     "system" -> FontFamily.Default
     "sans" -> FontFamily.SansSerif
     "serif" -> FontFamily.Serif
@@ -189,7 +189,7 @@ internal fun themeFonts(files: Map<String, File>): ThemeFonts {
  * With a theme, the room block sits on a card the way the Faculty screens draw theirs: the theme's card colour, a hairline in
  * its border colour, an accent bar on top and its corners. Without a theme the screen keeps its own look.
  */
-private fun Modifier.themedCard(theme: ResolvedTheme, palette: Palette, accent: Color, s: Scale): Modifier {
+internal fun Modifier.themedCard(theme: ResolvedTheme, palette: Palette, accent: Color, s: Scale): Modifier {
     val shape = RoundedCornerShape(s.corner(2f))
     val hairline = theme.border?.let(::Color) ?: palette.muted.copy(alpha = 0.3f)
     return clip(shape)
