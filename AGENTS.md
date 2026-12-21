@@ -20,7 +20,7 @@ The **door unit** of Smart Campus (EPITECH Marseille, TEK 3): the Android app th
 - **Identity**: the device generates an ECDSA P-256 key in the Android Keystore on first boot (the private key never leaves it) and asks to be enrolled; an admin approves it in the console. Then handshake `hello → challenge → auth → ready`, session key by ECDH + HKDF-SHA256, messages in AES-256-GCM. The server public key is entered by the installer and pinned. Plain TLS is **not** trusted as proof of identity.
 - **Digital twin**: on connection the server sends the full desired state (`session.ready`); the app converges on it, then replays pending commands. The app persists its state, so it shows the last known state through an outage and a restart.
 - **Commands are idempotent**: recent command ids are remembered; a replayed command is acknowledged again, never run twice.
-- **Audio never travels in JSON**: `audio.play` carries an asset id, SHA-256 and size; the app downloads over HTTPS with a request signed by its key and verifies the hash. Emergency alarms are the exception: they are **synthesised on the device** (`AlarmSynth`), so they work offline and cannot be tampered with in transit.
+- **Audio never travels in JSON**: `audio.play` carries an asset id, SHA-256 and size; the app downloads over HTTPS with a request signed by its key and verifies the hash. Emergency alarms are the exception: they are **loops that ship inside the app** (`AlarmSynth`, `core/src/main/resources/alarms`), so they work offline and cannot be tampered with in transit. Each loop is an exact cell whose end runs into its start; the Faculty screens play the same files.
 - **Themes** (`theme.set`) dress the everyday door screen only: colours, mode, font, text scale and corner radius, read defensively in `core/.../theme/ThemeResolver.kt`. They never reach the emergency or end-of-alert screens.
 - **Access control mode** (`door.mode.set`): the server decides while it answers; otherwise the unit uses the signed copy of its rules until it expires, then refuses. `core/.../access/` mirrors `packages/protocol/src/access.ts` and must decide the same way.
 - **Emergency alerts** override everything: full screen, alarm on the alarm stream at full level (a test uses its own volume and respects quiet hours), wake from night sleep. They end only on `emergency.clear` or a desired state without an emergency.
@@ -30,7 +30,7 @@ The **door unit** of Smart Campus (EPITECH Marseille, TEK 3): the Android app th
 Gradle multi-module project (Kotlin).
 
 ```
-core/   JVM library, no Android dependency: crypto, protocol, state, storage, net, audio synthesis, DoorController
+core/   JVM library, no Android dependency: crypto, protocol, state, storage, net, alarm loops, DoorController
 app/    Android app (Compose UI, Keystore identity, AudioTrack/MediaPlayer, kiosk MainActivity)
 docs/   notes
 ```
