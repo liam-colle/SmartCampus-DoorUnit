@@ -113,7 +113,13 @@ fun DoorScreen(controller: DoorController) {
         return
     }
     if (ctos != null) {
-        CtosScreenFull(ctos)
+        val frame by controller.ctosFrame.collectAsState()
+        val media by controller.ctosMedia.collectAsState()
+        CtosScreenFull(
+            ctos,
+            frame?.takeIf { it.screenId == ctos.screenId }?.jpeg,
+            media?.takeIf { it.first == ctos.media?.assetId }?.second,
+        )
         return
     }
     if (notice != null) {

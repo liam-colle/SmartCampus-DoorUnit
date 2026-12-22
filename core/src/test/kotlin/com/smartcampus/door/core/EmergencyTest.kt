@@ -87,6 +87,68 @@ class EmergencyTest {
         assertEquals("stop", alarm.events.last())
     }
 
+    private fun ctos(id: String, alarm: String?, volume: Int? = null) = ServerMessage.CtosScreenSet("K$id$volume", com.smartcampus.door.core.protocol.CtosScreen(screenId = id, tab = "ctOS EMERGENCY", kind = "emergency", alarm = alarm, alarmVolume = volume))
+
+    @Test
+    fun the_volume_ctos_sets_replaces_the_default_level_and_changing_it_restarts_the_loop_at_the_new_level() = runTest {
+        val alarm = RecordingAlarm()
+        val controller = controller(this, alarm)
+        controller.receive(ctos("S1", "lockdown", 35))
+        assertEquals("start ctos-lockdown 0.35", alarm.events.last())
+        controller.receive(ctos("S1", "lockdown", 20))
+        assertEquals("start ctos-lockdown 0.20", alarm.events.last())
+        controller.receive(ctos("S1", "lockdown", 0))
+        assertEquals("stop", alarm.events.last())
+    }
+
+    @Test
+    fun a_live_ctos_screen_keeps_the_latest_picture_of_its_own_screen_and_ignores_the_others() = runTest {
+        val controller = controller(this, RecordingAlarm())
+        val screen = com.smartcampus.door.core.protocol.CtosScreen(screenId = "L1", tab = "Entrance", kind = "live", header = com.smartcampus.door.core.protocol.CtosHeader("Entrance camera", "RTSP", "Hall"))
+        controller.receive(ServerMessage.CtosScreenSet("K1", screen))
+        controller.receive(ServerMessage.CtosScreenFrame("F1", "OTHER", byteArrayOf(1)))
+        assertEquals(null, controller.ctosFrame.value)
+        controller.receive(ServerMessage.CtosScreenFrame("F2", "L1", byteArrayOf(1, 2, 3)))
+        assertEquals(3, controller.ctosFrame.value?.jpeg?.size)
+        assertEquals("Hall", controller.door.value.ctosScreen?.header?.location)
+        // a picture of a screen that is not open is dropped, and a new screen starts without the old picture
+        controller.receive(ServerMessage.CtosScreenSet("K2", screen.copy(screenId = "L2")))
+        assertEquals(null, controller.ctosFrame.value)
+    }
+
+    @Test
+    fun a_ctos_screen_sounds_its_campus_loop_while_it_is_open_and_not_again_for_the_same_screen() = runTest {
+        val alarm = RecordingAlarm()
+        val controller = controller(this, alarm)
+        controller.receive(ctos("S1", "lockdown"))
+        controller.receive(ctos("S1", "lockdown"))
+        assertEquals(listOf("start ctos-lockdown 0.64"), alarm.events)
+        controller.receive(ServerMessage.CtosScreenClear("K2", "*"))
+        assertEquals("stop", alarm.events.last())
+    }
+
+    @Test
+    fun a_ctos_warning_is_silent_in_quiet_hours_but_a_ctos_emergency_is_not() = runTest {
+        val alarm = RecordingAlarm()
+        val controller = controller(this, alarm, now = night)
+        controller.receive(ServerMessage.AudioSettingsSet("S1", AudioSettings(volume = 0, quietHours = TimeWindow(enabled = true, from = "22:00", to = "06:00"))))
+        controller.receive(ctos("S1", "notice"))
+        assertTrue(alarm.events.none { it.startsWith("start") })
+        controller.receive(ctos("S2", "shutdown"))
+        assertEquals("start ctos-shutdown 0.53", alarm.events.last())
+    }
+
+    @Test
+    fun an_emergency_of_the_campus_has_the_speaker_and_the_ctos_loop_comes_back_after_it() = runTest {
+        val alarm = RecordingAlarm()
+        val controller = controller(this, alarm)
+        controller.receive(ctos("S1", "lockdown"))
+        controller.receive(ServerMessage.EmergencySet("C1", emergency()))
+        assertEquals("start fire 1.00", alarm.events.last())
+        controller.receive(ServerMessage.EmergencyClear("C2", "E1"))
+        assertEquals("start ctos-lockdown 0.64", alarm.events.last())
+    }
+
     @Test
     fun a_real_emergency_ignores_the_volume_setting_and_quiet_hours() = runTest {
         val alarm = RecordingAlarm()
