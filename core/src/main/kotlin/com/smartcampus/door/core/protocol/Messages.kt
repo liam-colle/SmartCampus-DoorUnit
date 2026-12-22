@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -176,6 +177,32 @@ data class Emergency(
     val startedAt: Long = 0,
 )
 
+/** One line an AI drew on the ctOS screen. Points are shares of the width and the height of the drawing area, 0 to 1. */
+@Serializable
+data class CtosStroke(val color: String = "#ffffff", val width: Float = 4f, val points: List<List<Float>> = emptyList())
+
+/** The kinds of ctOS screen. A kind this app does not know is drawn as a canvas. */
+object CtosScreenKinds {
+    const val CANVAS = "canvas"
+    const val TEXT = "text"
+    const val EMERGENCY = "emergency"
+}
+
+/**
+ * A screen of ctOS. On a door unit it takes the whole screen (a Faculty screen shows it in a box with margins). [tab] is the
+ * name shown at the top right next to the ctOS logo. It closes itself at [expiresAt] (server time) when that is set.
+ */
+@Serializable
+data class CtosScreen(
+    val screenId: String,
+    val tab: String,
+    val kind: String = CtosScreenKinds.CANVAS,
+    val title: String? = null,
+    val lines: List<String> = emptyList(),
+    val strokes: List<CtosStroke> = emptyList(),
+    val expiresAt: Long? = null,
+)
+
 /**
  * While a window is active, cards presented to this reader are collected by the server for
  * enrolment, not treated as logins. The unit leaves the mode by itself at [expiresAt] (server
@@ -244,6 +271,12 @@ sealed interface ServerMessage {
     data class EmergencySet(override val id: String, val value: Emergency) : ServerMessage
     /** [message] is the end-of-emergency notice, shown for [noticeSeconds] (the screen's own default when absent). */
     data class EmergencyClear(override val id: String, val emergencyId: String, val message: String? = null, val noticeSeconds: Int? = null) : ServerMessage
+    data class CtosScreenSet(override val id: String, val value: CtosScreen) : ServerMessage
+    data class CtosScreenDraw(override val id: String, val screenId: String, val strokes: List<CtosStroke>, val clear: Boolean = false) : ServerMessage
+    /** [screenId] is "*" for whatever ctOS screen is open. */
+    data class CtosScreenClear(override val id: String, val screenId: String) : ServerMessage
+    /** [mode] is "app" or "system". */
+    data class DeviceRestart(override val id: String, val mode: String) : ServerMessage
     data class ReservationsSet(override val id: String, val value: ReservationList) : ServerMessage
     data class RegistrationModeSet(override val id: String, val value: RegistrationWindow) : ServerMessage
 
@@ -350,6 +383,15 @@ private fun decode(id: String, type: String, payload: JsonObject): ServerMessage
             payload["message"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
             payload["noticeSeconds"]?.jsonPrimitive?.long?.toInt(),
         )
+        "ctos.screen.set" -> ServerMessage.CtosScreenSet(id, payload.decode())
+        "ctos.screen.draw" -> ServerMessage.CtosScreenDraw(
+            id,
+            payload["screenId"]!!.jsonPrimitive.content,
+            payload["strokes"]!!.jsonArray.map { protocolJson.decodeFromJsonElement<CtosStroke>(it) },
+            payload["clear"]?.jsonPrimitive?.booleanOrNull ?: false,
+        )
+        "ctos.screen.clear" -> ServerMessage.CtosScreenClear(id, payload["screenId"]?.jsonPrimitive?.contentOrNull ?: "*")
+        "device.restart" -> ServerMessage.DeviceRestart(id, payload["mode"]?.jsonPrimitive?.contentOrNull ?: "app")
         "reservations.set" -> ServerMessage.ReservationsSet(id, payload.decode())
         "registration.mode.set" -> ServerMessage.RegistrationModeSet(id, payload.decode())
         "card.result" -> ServerMessage.CardResult(
