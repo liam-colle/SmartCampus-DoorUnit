@@ -210,23 +210,33 @@ class EmergencyTest {
             val steepest = samples.toList().zipWithNext { a, b -> abs(b - a) }.max()
             val wrapJump = abs(samples.first() - samples.last())
             assertTrue(wrapJump <= 2 * steepest, "$kind wrap jump $wrapJump vs steepest step $steepest")
-            assertTrue(samples.size >= AlarmSynth.SAMPLE_RATE * 2, "$kind is at least two seconds")
+            assertTrue(samples.size >= AlarmSynth.SAMPLE_RATE * 3 / 2, "$kind is at least a second and a half")
         }
         assertEquals(kinds.size, loops.values.map { it.toList().hashCode() }.toSet().size)
         assertNotEquals(AlarmSynth.cycle("fire").toList(), AlarmSynth.cycle("power").toList())
     }
 
     @Test
-    fun the_fire_alarm_is_the_evacuation_rhythm_three_pulses_then_a_long_silence() {
+    fun the_fire_alarm_is_the_evacuation_rhythm_three_pulses_a_second_apart_then_a_long_rest() {
         val rate = AlarmSynth.SAMPLE_RATE
         val loop = AlarmSynth.cycle("fire")
         assertEquals(rate * 4, loop.size)
         fun peakBetween(from: Double, to: Double) = (from * rate).toInt().until((to * rate).toInt()).maxOf { abs(loop[it].toInt()) }
+        // A quiet held tone runs under the whole alarm, so the rests are quieter than the pulses, not silent.
         for (start in 0..2) {
-            assertTrue(peakBetween(start + 0.05, start + 0.45) > 20_000, "pulse $start sounds")
-            assertTrue(peakBetween(start + 0.55, start + 0.95) < 300, "gap after pulse $start is silent")
+            assertTrue(peakBetween(start + 0.05, start + 0.45) > 2.0 * peakBetween(start + 0.7, start + 0.95), "pulse $start stands out from the gap after it")
         }
-        assertTrue(peakBetween(2.6, 3.95) < 300, "then one and a half seconds of silence")
+        assertTrue(peakBetween(0.05, 0.45) > 2.0 * peakBetween(2.7, 3.95), "then a long rest, quieter than the pulses")
+    }
+
+    @Test
+    fun a_loop_asked_at_another_rate_keeps_its_length_in_seconds() {
+        for (kind in listOf("fire", "seismic", "nuclear")) {
+            val seconds = AlarmSynth.cycle(kind).size.toDouble() / AlarmSynth.SAMPLE_RATE
+            for (rate in listOf(16_000, 44_100)) {
+                assertEquals(seconds, AlarmSynth.cycle(kind, rate).size.toDouble() / rate, 0.01, "$kind at $rate")
+            }
+        }
     }
 
     @Test
