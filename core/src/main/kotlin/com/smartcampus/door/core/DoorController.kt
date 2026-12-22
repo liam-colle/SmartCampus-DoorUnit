@@ -41,6 +41,8 @@ import com.smartcampus.door.core.protocol.maintenanceActionPayload
 import com.smartcampus.door.core.protocol.nackPayload
 import com.smartcampus.door.core.protocol.protocolJson
 import com.smartcampus.door.core.protocol.statePayload
+import com.smartcampus.door.core.protocol.CtosScreen
+import com.smartcampus.door.core.state.CtosFrame
 import com.smartcampus.door.core.state.DoorState
 import com.smartcampus.door.core.state.contains
 import com.smartcampus.door.core.state.isAsleep
@@ -71,6 +73,24 @@ fun alarmLevel(emergency: Emergency, inQuietHours: Boolean): Float = when {
 }
 
 private const val POWER_CUT_LEVEL = 0.35f
+
+/**
+ * What a ctOS screen sounds while it is open, as one of the alarms of ctOS itself (the ones the robots play), which ship in the app
+ * as loops (`resources/alarms/ctos-*.wav`, made from the synthesis of the robot): [loop] and [level], and
+ * whether the quiet hours keep it silent. A mere warning is silent in quiet hours; the two emergencies of ctOS are not.
+ */
+data class CtosAlarm(val loop: String, val level: Float, val silentInQuietHours: Boolean)
+
+fun ctosAlarmOf(alarm: String?, volume: Int? = null): CtosAlarm? {
+    val base = when (alarm) {
+        "notice" -> CtosAlarm("ctos-notice", 0.3f, true)
+        "shutdown" -> CtosAlarm("ctos-shutdown", 0.53f, false)
+        "lockdown" -> CtosAlarm("ctos-lockdown", 0.64f, false)
+        else -> return null
+    }
+    // The level ctOS set for this kind of device replaces the default of the app, so it changes without a new app. 0 is silent.
+    return if (volume == null) base else base.copy(level = volume.coerceIn(0, 100) / 100f)
+}
 
 /** Slices of voice waiting to be sent (a few seconds): beyond that the link is too slow and the oldest speech is not worth keeping. */
 private const val OUTGOING_BACKLOG = 64
@@ -190,9 +210,13 @@ class DoorController(
     private var sender: Job? = null
     private var directoryId: String? = null
     private var ringJob: Job? = null
+    /** The ctOS screen and alarm that sound now, so a new state that changes neither does not restart the loop. */
+    private var ctosAlarmKey: String? = null
     private var hearing = false
     private val _menuRequested = MutableStateFlow(false)
     private val _fonts = MutableStateFlow<Map<String, File>>(emptyMap())
+    private val _ctosFrame = MutableStateFlow<CtosFrame?>(null)
+    private val _ctosMedia = MutableStateFlow<Pair<String, File>?>(null)
     private var fontsRequested: Map<String, ThemeFont> = emptyMap()
 
     init {
@@ -209,6 +233,12 @@ class DoorController(
     val fonts: StateFlow<Map<String, File>> = _fonts.asStateFlow()
 
     val intercom: StateFlow<IntercomState> = _intercom.asStateFlow()
+
+    /** The latest picture of the live ctOS screen that is open. */
+    val ctosFrame: StateFlow<CtosFrame?> = _ctosFrame.asStateFlow()
+
+    /** The verified file of the picture of the ctOS screen that is open, with its asset id. */
+    val ctosMedia: StateFlow<Pair<String, File>?> = _ctosMedia.asStateFlow()
 
     /** Non-null while the maintenance menu is open. */
     val maintenance: StateFlow<MaintenanceSession?> = _maintenance.asStateFlow()
@@ -419,6 +449,11 @@ class DoorController(
             return
         }
         when (message) {
+            // A picture of a live screen is shown if that screen is the one that is open, and is never kept.
+            is ServerMessage.CtosScreenFrame -> {
+                if (message.jpeg.isNotEmpty() && _door.value.ctosScreen?.screenId == message.screenId) _ctosFrame.value = CtosFrame(message.screenId, message.jpeg)
+                return
+            }
             is ServerMessage.LiveStart -> return startHearing()
             is ServerMessage.LiveChunk -> return if (hearing) live.write(message.pcm) else Unit
             is ServerMessage.LiveEnd -> return if (message.streamId == announceId) onServerEndedAnnouncement() else stopHearing()
@@ -457,9 +492,28 @@ class DoorController(
             return
         }
         update(_door.value.apply(message, clock()))
+        if (message is ServerMessage.CtosScreenSet) loadScreenMedia(message.value)
         remember(message.id)
         acknowledge(message.id)
         report()
+    }
+
+    /** Downloads the picture of a ctOS screen. The screen shows at once, the picture joins when its file is verified. */
+    private fun loadScreenMedia(screen: CtosScreen) {
+        _ctosFrame.value = null
+        val media = screen.media ?: return run { _ctosMedia.value = null }
+        if (_ctosMedia.value?.first == media.assetId) return
+        _ctosMedia.value = null
+        scope.launch {
+            val file = try {
+                assets.fetch(media.assetId, media.sha256, media.size)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch
+            }
+            if (_door.value.ctosScreen?.media?.assetId == media.assetId) _ctosMedia.value = media.assetId to file
+        }
     }
 
     // ---- intercom ----
@@ -821,6 +875,7 @@ class DoorController(
                 alarm.stop()
             }
         }
+        syncCtosAlarm(pruned)
         storage.write(STATE_KEY, protocolJson.encodeToString(DoorState.serializer(), pruned))
     }
 
@@ -833,6 +888,25 @@ class DoorController(
         val quiet = state.audio.quietHours.contains(state.localTime(clock(), zone))
         val level = alarmLevel(emergency, quiet)
         if (level > 0f) alarm.start(emergency.kind, level) else alarm.stop()
+    }
+
+    /**
+     * A ctOS screen may sound an alarm for as long as it is open. An emergency of the campus owns the speaker and wins: the loop
+     * of ctOS starts again when that one ends, if the screen is still open.
+     */
+    private fun syncCtosAlarm(state: DoorState) {
+        if (state.emergency != null) {
+            ctosAlarmKey = null
+            return
+        }
+        val screen = state.visibleCtosScreen(clock())
+        val wanted = ctosAlarmOf(screen?.alarm, screen?.alarmVolume)?.takeIf {
+            it.level > 0f && !(it.silentInQuietHours && state.audio.quietHours.contains(state.localTime(clock(), zone)))
+        }
+        val key = if (screen != null && wanted != null) "${screen.screenId}:${screen.alarm}:${screen.alarmVolume}" else null
+        if (key == ctosAlarmKey) return
+        ctosAlarmKey = key
+        if (wanted != null) alarm.start(wanted.loop, wanted.level) else alarm.stop()
     }
 
     private fun remember(id: String) {

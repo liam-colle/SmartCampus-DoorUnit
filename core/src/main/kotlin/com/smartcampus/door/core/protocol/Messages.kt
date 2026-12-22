@@ -186,7 +186,21 @@ object CtosScreenKinds {
     const val CANVAS = "canvas"
     const val TEXT = "text"
     const val EMERGENCY = "emergency"
+    const val IMAGE = "image"
+    const val VIDEO = "video"
+    /** Pictures that arrive one after the other, as `ctos.screen.frame`: a camera, a robot or somebody's screen. */
+    const val LIVE = "live"
+    /** A route drawn on the plan, with its steps as lines. Drawn like a canvas. */
+    const val NAVIGATION = "navigation"
 }
+
+/** Who or what a screen shows, drawn in its upper left corner. */
+@Serializable
+data class CtosHeader(val name: String, val info: String? = null, val location: String? = null)
+
+/** A picture or a video the screen downloads like any other file, checked against its hash. */
+@Serializable
+data class CtosMedia(val assetId: String, val sha256: String, val size: Long, val mime: String = "")
 
 /**
  * A screen of ctOS. On a door unit it takes the whole screen (a Faculty screen shows it in a box with margins). [tab] is the
@@ -197,6 +211,12 @@ data class CtosScreen(
     val screenId: String,
     val tab: String,
     val kind: String = CtosScreenKinds.CANVAS,
+    val header: CtosHeader? = null,
+    val media: CtosMedia? = null,
+    /** The alarm the screen sounds while it is open: "notice", "shutdown" or "lockdown". */
+    val alarm: String? = null,
+    /** How loud that alarm is, 0 to 100, as ctOS set it for this kind of device. Without it the app uses its own default. */
+    val alarmVolume: Int? = null,
     val title: String? = null,
     val lines: List<String> = emptyList(),
     val strokes: List<CtosStroke> = emptyList(),
@@ -272,6 +292,8 @@ sealed interface ServerMessage {
     /** [message] is the end-of-emergency notice, shown for [noticeSeconds] (the screen's own default when absent). */
     data class EmergencyClear(override val id: String, val emergencyId: String, val message: String? = null, val noticeSeconds: Int? = null) : ServerMessage
     data class CtosScreenSet(override val id: String, val value: CtosScreen) : ServerMessage
+    /** The next picture of a live ctOS screen, a JPEG. Not a command: never stored nor acknowledged, a missed one is just missed. */
+    class CtosScreenFrame(override val id: String, val screenId: String, val jpeg: ByteArray) : ServerMessage
     data class CtosScreenDraw(override val id: String, val screenId: String, val strokes: List<CtosStroke>, val clear: Boolean = false) : ServerMessage
     /** [screenId] is "*" for whatever ctOS screen is open. */
     data class CtosScreenClear(override val id: String, val screenId: String) : ServerMessage
@@ -390,6 +412,7 @@ private fun decode(id: String, type: String, payload: JsonObject): ServerMessage
             payload["strokes"]!!.jsonArray.map { protocolJson.decodeFromJsonElement<CtosStroke>(it) },
             payload["clear"]?.jsonPrimitive?.booleanOrNull ?: false,
         )
+        "ctos.screen.frame" -> ServerMessage.CtosScreenFrame(id, payload["screenId"]!!.jsonPrimitive.content, runCatching { B64.decode(payload["data"]!!.jsonPrimitive.content) }.getOrDefault(ByteArray(0)))
         "ctos.screen.clear" -> ServerMessage.CtosScreenClear(id, payload["screenId"]?.jsonPrimitive?.contentOrNull ?: "*")
         "device.restart" -> ServerMessage.DeviceRestart(id, payload["mode"]?.jsonPrimitive?.contentOrNull ?: "app")
         "reservations.set" -> ServerMessage.ReservationsSet(id, payload.decode())
