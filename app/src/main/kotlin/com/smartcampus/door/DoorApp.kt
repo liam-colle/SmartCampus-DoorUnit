@@ -126,6 +126,11 @@ class DoorApp : Application() {
             storage, assets, MediaPlayerAudio(), scope, AudioTrackAlarm(this),
             tones = ToneGeneratorCards(), live = AudioTrackLive(this), callPlayer = AudioTrackLive(this, voiceCall = true), microphone = AudioRecordMicrophone(),
             access = AccessPoint(storage, serverKey, deviceId),
+            restart = { mode ->
+                // The app restarts itself. The machine only by a person at the unit: without the rights of a device owner a program
+                // cannot restart an Android terminal, and it says so rather than pretending.
+                if (mode == "app") { scope.launch { delay(1_500); restartApp() }; null } else "This terminal cannot restart the machine from the app"
+            },
         )
         _phase.value = AppPhase.Running(controller)
 

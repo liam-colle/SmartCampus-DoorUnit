@@ -99,15 +99,21 @@ fun DoorScreen(controller: DoorController) {
 
     // An emergency overrides night sleep: the panel wakes at full brightness and shows nothing else.
     val emergency = door.emergency
+    // A screen of ctOS also wakes the panel: somebody opened it to be seen.
+    val ctos = if (emergency == null) door.visibleCtosScreen(now) else null
     // The notice after an emergency also wakes the panel: it answers "is it over?" for people who just left.
-    val notice = if (emergency == null) door.visibleEndNotice(now) else null
-    DimWhileAsleep(asleep && emergency == null && notice == null, bright = emergency != null || notice != null)
+    val notice = if (emergency == null && ctos == null) door.visibleEndNotice(now) else null
+    DimWhileAsleep(asleep && emergency == null && notice == null && ctos == null, bright = emergency != null || notice != null || ctos != null)
     val fontFiles by controller.fonts.collectAsState()
     val fonts = remember(fontFiles) { themeFonts(fontFiles) }
     // What the theme may change on an alert (see resolveEmergency); anything unreadable is the default alert.
     val look = remember(door.theme) { door.theme.resolveEmergency() }
     if (emergency != null) {
         EmergencyScreen(door.room?.code, emergency, look, fonts)
+        return
+    }
+    if (ctos != null) {
+        CtosScreenFull(ctos)
         return
     }
     if (notice != null) {

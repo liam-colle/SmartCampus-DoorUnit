@@ -8,6 +8,8 @@ import com.smartcampus.door.core.net.MessageSink
 import com.smartcampus.door.core.protocol.Announcement
 import com.smartcampus.door.core.protocol.AudioPlay
 import com.smartcampus.door.core.protocol.AudioSettings
+import com.smartcampus.door.core.protocol.CtosScreen
+import com.smartcampus.door.core.protocol.CtosStroke
 import com.smartcampus.door.core.protocol.RoomStatus
 import com.smartcampus.door.core.protocol.ServerMessage
 import com.smartcampus.door.core.protocol.TimeWindow
@@ -175,5 +177,50 @@ class DoorControllerTest {
         controller.onEvent(LinkEvent.Message(ServerMessage.SessionReady("R", desired, serverTime = noon + 7_000, pendingCommands = 0)))
         assertEquals(7_000, controller.door.value.clockOffsetMs)
         assertEquals("state.report", sink.sent.last().first)
+    }
+
+    // ---- ctOS screens and restarts ----
+
+    private fun ctosScreen(id: String = "S1", expiresAt: Long? = null) = CtosScreen(id, "Notes", "canvas", expiresAt = expiresAt)
+    private val stroke = CtosStroke("#ff2d3f", 4f, listOf(listOf(0.1f, 0.2f), listOf(0.4f, 0.5f)))
+
+    @Test
+    fun opens_a_ctos_screen_takes_strokes_for_it_only_and_closes_it() = runTest {
+        val controller = controller(this)
+        val sink = connected(controller)
+        controller.onEvent(LinkEvent.Message(ServerMessage.CtosScreenSet("C1", ctosScreen())))
+        assertEquals("Notes", controller.door.value.ctosScreen?.tab)
+        controller.onEvent(LinkEvent.Message(ServerMessage.CtosScreenDraw("C2", "S1", listOf(stroke))))
+        assertEquals(1, controller.door.value.ctosScreen?.strokes?.size)
+        controller.onEvent(LinkEvent.Message(ServerMessage.CtosScreenDraw("C3", "OTHER", listOf(stroke))))
+        assertEquals(1, controller.door.value.ctosScreen?.strokes?.size)
+        controller.onEvent(LinkEvent.Message(ServerMessage.CtosScreenDraw("C4", "S1", listOf(stroke), clear = true)))
+        assertEquals(1, controller.door.value.ctosScreen?.strokes?.size)
+        controller.onEvent(LinkEvent.Message(ServerMessage.CtosScreenClear("C5", "*")))
+        assertEquals(null, controller.door.value.ctosScreen)
+        assertEquals(listOf("C1", "C2", "C3", "C4", "C5"), sink.refs("ack"))
+    }
+
+    @Test
+    fun the_desired_state_decides_and_an_expired_screen_is_not_shown() = runTest {
+        val open = com.smartcampus.door.core.state.DoorState().apply(ServerMessage.CtosScreenSet("C1", ctosScreen(expiresAt = noon + 1_000)))
+        assertEquals(null, open.withDesired(kotlinx.serialization.json.JsonObject(emptyMap()), noon, noon).ctosScreen)
+        assertEquals("S1", open.visibleCtosScreen(noon)?.screenId)
+        assertEquals(null, open.visibleCtosScreen(noon + 2_000))
+    }
+
+    @Test
+    fun restarts_when_it_can_and_says_no_when_it_cannot() = runTest {
+        val asked = mutableListOf<String>()
+        val controller = DoorController(FileStorage(dir), FakeAssets(), FakePlayer(), this, zone = ZoneOffset.UTC, restart = { mode ->
+            asked += mode
+            if (mode == "system") "no rights" else null
+        }) { noon }
+        val sink = connected(controller)
+        controller.onEvent(LinkEvent.Message(ServerMessage.DeviceRestart("R1", "app")))
+        controller.onEvent(LinkEvent.Message(ServerMessage.DeviceRestart("R2", "system")))
+        assertEquals(listOf("app", "system"), asked)
+        assertEquals(listOf("R1"), sink.refs("ack"))
+        assertEquals(listOf("R2"), sink.refs("nack"))
     }
 }

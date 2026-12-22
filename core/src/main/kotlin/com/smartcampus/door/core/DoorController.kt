@@ -165,6 +165,11 @@ class DoorController(
     private val microphone: Microphone = NoMicrophone,
     /** What access control mode needs. A unit built without it refuses every card in that mode. */
     private val access: AccessPoint? = null,
+    /**
+     * Restarts the app ("app") or the machine ("system"). Returns why it cannot, or null when it is under way: a unit that cannot
+     * do what is asked says so, it never pretends.
+     */
+    private val restart: suspend (mode: String) -> String? = { "This unit cannot restart" },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _door = MutableStateFlow(loadState())
@@ -443,6 +448,12 @@ class DoorController(
         }
         if (message is ServerMessage.AudioPlayRequest) {
             handleAudio(message)
+            return
+        }
+        if (message is ServerMessage.DeviceRestart) {
+            remember(message.id)
+            val refusal = restart(message.mode)
+            if (refusal == null) acknowledge(message.id) else session?.send("nack", nackPayload(message.id, refusal))
             return
         }
         update(_door.value.apply(message, clock()))

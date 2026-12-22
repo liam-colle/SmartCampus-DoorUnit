@@ -4,6 +4,7 @@ import com.smartcampus.door.core.protocol.Announcement
 import com.smartcampus.door.core.protocol.AudioSettings
 import com.smartcampus.door.core.protocol.DisplayConfig
 import com.smartcampus.door.core.protocol.DoorModes
+import com.smartcampus.door.core.protocol.CtosScreen
 import com.smartcampus.door.core.protocol.Emergency
 import com.smartcampus.door.core.protocol.RegistrationWindow
 import com.smartcampus.door.core.protocol.Reservation
@@ -19,6 +20,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+
+/** The most strokes one ctOS screen keeps, the same as the server's limit. */
+const val MAX_CTOS_STROKES = 300
 
 /** How long the end-of-emergency notice stays when the server does not say. */
 const val END_NOTICE_MS = 120_000L
@@ -55,6 +59,8 @@ data class DoorState(
     val registration: RegistrationWindow? = null,
     /** Bookings of this room, kept in the digital twin so the next one shows through an outage. */
     val reservations: ReservationList? = null,
+    /** A screen of ctOS, shown over the room sign and under an emergency. Persisted so a restart keeps it until it ends. */
+    val ctosScreen: CtosScreen? = null,
     /** Set when an emergency ended with a message. Persisted so a restart inside the window still shows it. */
     val endNotice: EndNotice? = null,
     /** serverTime - deviceTime at the last session.ready. Expiry uses it so a wrong device clock cannot show stale announcements. */
@@ -81,6 +87,9 @@ data class DoorState(
         return list.items.filter { it.end > serverNow }.minByOrNull { it.start }
     }
 
+    /** The ctOS screen while it is still due (it may set its own end). */
+    fun visibleCtosScreen(deviceNowMs: Long): CtosScreen? = ctosScreen?.takeIf { it.expiresAt == null || it.expiresAt > deviceNowMs + clockOffsetMs }
+
     /** The end-of-emergency notice while it is still due. */
     fun visibleEndNotice(deviceNowMs: Long): EndNotice? = endNotice?.takeIf { it.shownAt + it.durationMs.coerceIn(MIN_NOTICE_MS, MAX_NOTICE_MS) > deviceNowMs + clockOffsetMs }
 
@@ -103,6 +112,8 @@ data class DoorState(
             // The desired state is complete: no `emergency` (or null) means the alert is over, even if we missed the clear.
             emergency = desired["emergency"]?.takeIf { it is JsonObject }?.let { protocolJson.decodeFromJsonElement<Emergency>(it) },
             reservations = field("reservations") { protocolJson.decodeFromJsonElement<ReservationList>(it) } ?: reservations,
+            // Complete state too: no ctOS screen in it means it was closed, even if the command was missed.
+            ctosScreen = desired["ctosScreen"]?.takeIf { it is JsonObject }?.let { runCatching { protocolJson.decodeFromJsonElement<CtosScreen>(it) }.getOrNull() },
             // A new alert replaces any end notice; without one, a notice from before the outage stays until it is due.
             endNotice = if (desired["emergency"] is JsonObject) null else endNotice,
             // Same rule: a desired state without a registration window means it ended.
@@ -130,6 +141,14 @@ data class DoorState(
             is ServerMessage.AnnounceShow -> copy(announcements = announcements + (message.value.announcementId to message.value))
             is ServerMessage.AnnounceClear -> copy(announcements = announcements - message.announcementId)
             is ServerMessage.EmergencySet -> copy(emergency = message.value, endNotice = null)
+            is ServerMessage.CtosScreenSet -> copy(ctosScreen = message.value)
+            // Strokes for a screen that is not the open one (it was closed or replaced meanwhile) are dropped.
+            is ServerMessage.CtosScreenDraw ->
+                if (ctosScreen?.screenId == message.screenId) {
+                    copy(ctosScreen = ctosScreen.copy(strokes = ((if (message.clear) emptyList() else ctosScreen.strokes) + message.strokes).takeLast(MAX_CTOS_STROKES)))
+                } else this
+            is ServerMessage.CtosScreenClear ->
+                if (ctosScreen != null && (message.screenId == "*" || message.screenId == ctosScreen.screenId)) copy(ctosScreen = null) else this
             is ServerMessage.ReservationsSet -> copy(reservations = message.value)
             is ServerMessage.RegistrationModeSet ->
                 // A stop for a session we already left (a newer one started) must not end the newer one.
@@ -147,7 +166,8 @@ data class DoorState(
     /** Drops expired announcements so the persisted state does not grow forever. */
     fun withoutExpired(deviceNowMs: Long): DoorState {
         val visible = visibleAnnouncements(deviceNowMs).map { it.announcementId }.toSet()
-        val pruned = if (visible.size == announcements.size) this else copy(announcements = announcements.filterKeys { it in visible })
+        val pruned = (if (visible.size == announcements.size) this else copy(announcements = announcements.filterKeys { it in visible }))
+            .let { if (it.ctosScreen != null && it.visibleCtosScreen(deviceNowMs) == null) it.copy(ctosScreen = null) else it }
         return if (pruned.endNotice != null && pruned.visibleEndNotice(deviceNowMs) == null) pruned.copy(endNotice = null) else pruned
     }
 
