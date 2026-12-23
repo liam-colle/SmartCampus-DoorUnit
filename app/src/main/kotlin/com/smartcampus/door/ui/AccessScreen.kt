@@ -18,6 +18,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.smartcampus.door.R
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,12 +76,12 @@ internal fun AccessScreen(door: DoorState, online: Boolean, now: Long, rules: Ac
         ) {
             Column(header, horizontalAlignment = Alignment.CenterHorizontally) {
                 val room = door.room
-                FitText(room?.name?.ifBlank { room.code } ?: "No room linked", palette.text, s.sp(11f), FontWeight.SemiBold, Modifier.fillMaxWidth(), maxLines = 2, fontFamily = fonts.heading)
+                FitText(room?.name?.ifBlank { room.code } ?: stringResource(R.string.no_room), palette.text, s.sp(11f), FontWeight.SemiBold, Modifier.fillMaxWidth(), maxLines = 2, fontFamily = fonts.heading)
                 if (room != null && room.name.isNotBlank()) Text(room.code, color = palette.muted, fontSize = s.sp(5.2f), lineHeight = s.sp(6.5f), fontFamily = fonts.mono)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(s.dp(4f))) {
                 Icon(Icons.Filled.Nfc, contentDescription = null, tint = look.accent, modifier = Modifier.size(s.dp(28f)))
-                FitText("Present your card", palette.text, s.sp(8f), FontWeight.Medium, Modifier.fillMaxWidth(), maxLines = 2, fontFamily = fonts.heading)
+                FitText(stringResource(R.string.present_card), palette.text, s.sp(8f), FontWeight.Medium, Modifier.fillMaxWidth(), maxLines = 2, fontFamily = fonts.heading)
             }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (!online) {
@@ -88,7 +90,7 @@ internal fun AccessScreen(door: DoorState, online: Boolean, now: Long, rules: Ac
                         Text(offlineNotice(rules, now + door.clockOffsetMs), color = palette.muted, fontSize = s.sp(4.2f), lineHeight = s.sp(5.4f), textAlign = TextAlign.Center)
                     }
                 } else {
-                    Text("Access control", color = palette.muted, fontSize = s.sp(4.2f), lineHeight = s.sp(5.4f))
+                    Text(stringResource(R.string.access_control), color = palette.muted, fontSize = s.sp(4.2f), lineHeight = s.sp(5.4f))
                 }
             }
         }

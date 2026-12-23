@@ -37,6 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.smartcampus.door.R
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -252,8 +254,8 @@ private fun DoorContent(door: DoorState, online: Boolean, now: Long, fonts: Them
 @Composable
 private fun AnnouncementPanel(announcements: List<Announcement>, palette: Palette, accent: Color, s: Scale, modifier: Modifier) {
     Column(modifier.clip(RoundedCornerShape(s.corner(4f))).background(palette.surface).padding(s.dp(4f)), verticalArrangement = Arrangement.spacedBy(s.dp(3f))) {
-        Text("Announcements", color = palette.muted, fontSize = s.sp(4.6f), lineHeight = s.sp(5.8f))
-        if (announcements.isEmpty()) Text("Nothing to show.", color = palette.muted, fontSize = s.sp(5f), lineHeight = s.sp(6.2f))
+        Text(stringResource(R.string.announcements), color = palette.muted, fontSize = s.sp(4.6f), lineHeight = s.sp(5.8f))
+        if (announcements.isEmpty()) Text(stringResource(R.string.nothing_to_show), color = palette.muted, fontSize = s.sp(5f), lineHeight = s.sp(6.2f))
         announcements.take(3).forEach { AnnouncementBanner(it, palette, accent, s) }
     }
 }
@@ -264,7 +266,7 @@ private fun RoomBlock(door: DoorState, now: Long, palette: Palette, accent: Colo
     val show = door.config.show
     val place = listOfNotNull(
         room?.building?.takeIf { show.building && it.isNotBlank() },
-        room?.takeIf { show.floor }?.let { if (it.floor == 0) "Ground floor" else if (it.floor < 0) "Basement ${-it.floor}" else "Floor ${it.floor}" },
+        room?.takeIf { show.floor }?.let { if (it.floor == 0) stringResource(R.string.ground_floor) else if (it.floor < 0) stringResource(R.string.basement_n, -it.floor) else stringResource(R.string.floor_n, it.floor) },
     ).joinToString(" · ")
 
     Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
@@ -272,7 +274,7 @@ private fun RoomBlock(door: DoorState, now: Long, palette: Palette, accent: Colo
             if (place.isNotEmpty()) FitText(place, palette.muted, s.sp(5.2f), FontWeight.Normal, Modifier.fillMaxWidth(), singleLine = true, align = TextAlign.Start)
             if (show.roomName) {
                 FitText(
-                    room?.name?.ifBlank { room.code } ?: "No room linked",
+                    room?.name?.ifBlank { room.code } ?: stringResource(R.string.no_room),
                     palette.text,
                     s.sp(if (compact) 10f else 14f),
                     FontWeight.SemiBold,
@@ -326,7 +328,7 @@ private fun StatusBand(door: DoorState, accent: Color, palette: Palette, s: Scal
     ) {
         if (status != null) Icon(iconFor(status.icon), contentDescription = null, tint = color, modifier = Modifier.size(s.dp(if (compact) 8f else 11f)))
         // weight: the label takes what the icon leaves, so a long label shrinks instead of pushing past the band.
-        FitText(status?.label ?: "No status", color, s.sp(if (compact) 8f else 11f), FontWeight.SemiBold, Modifier.weight(1f), maxLines = 2, align = TextAlign.Start, fontFamily = headingFont)
+        FitText(status?.label ?: stringResource(R.string.no_status), color, s.sp(if (compact) 8f else 11f), FontWeight.SemiBold, Modifier.weight(1f), maxLines = 2, align = TextAlign.Start, fontFamily = headingFont)
     }
 }
 
@@ -359,7 +361,7 @@ private fun OfflineBadge(s: Scale, modifier: Modifier) {
         horizontalArrangement = Arrangement.spacedBy(s.dp(1.8f)),
     ) {
         Icon(Icons.Filled.WifiOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(s.dp(4f)))
-        Text("Offline, showing the last known state", color = Color.White, fontSize = s.sp(3.4f), lineHeight = s.sp(4.4f))
+        Text(stringResource(R.string.offline_banner), color = Color.White, fontSize = s.sp(3.4f), lineHeight = s.sp(4.4f))
     }
 }
 

@@ -56,7 +56,18 @@ fun AppRoot(phase: AppPhase, app: DoorApp) {
             AppPhase.Loading -> Centered { CircularProgressIndicator() }
             is AppPhase.Provisioning -> ProvisioningScreen(phase.error, app::provision)
             is AppPhase.Enrolling -> EnrollmentScreen(phase, onReset = app::reset)
-            is AppPhase.Running -> RunningScreen(phase, app)
+            is AppPhase.Running -> {
+                val locale by phase.controller.door.collectAsState().let { state -> androidx.compose.runtime.derivedStateOf { state.value.locale } }
+                // The server picks the language of the campus: every string resource below follows it.
+                val base = androidx.compose.ui.platform.LocalContext.current
+                val localized = remember(locale, base) {
+                    locale?.let { tag ->
+                        val config = android.content.res.Configuration(base.resources.configuration).apply { setLocale(java.util.Locale.forLanguageTag(tag)) }
+                        base.createConfigurationContext(config)
+                    } ?: base
+                }
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalContext provides localized) { RunningScreen(phase, app) }
+            }
         }
     }
 }
@@ -75,6 +86,7 @@ private fun RunningScreen(phase: AppPhase.Running, app: DoorApp) {
     val card by controller.lastCard.collectAsState()
     val outcome by controller.actionOutcome.collectAsState()
     val intercom by controller.intercom.collectAsState()
+    val ctos by controller.ctos.collectAsState()
     val menuRequested by controller.menuRequested.collectAsState()
     var extrasOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -123,7 +135,7 @@ private fun RunningScreen(phase: AppPhase.Running, app: DoorApp) {
             onGoOffAir = controller::goOffAir,
             onClose = controller::cancelAnnouncement,
         )
-        extrasOpen || menuRequested || intercom.awaitingCard || intercom.choosingPeer -> ExtrasMenu(
+        extrasOpen || menuRequested || intercom.awaitingCard || intercom.choosingPeer || ctos != null -> ExtrasMenu(
             intercom = intercom,
             onIntercom = {
                 if (!app.hasMicrophonePermission()) app.askForMicrophone()
@@ -138,9 +150,14 @@ private fun RunningScreen(phase: AppPhase.Running, app: DoorApp) {
             },
             onCancelAnnounce = { controller.cancelAnnouncement(); extrasOpen = false },
             onDismissNotice = controller::dismissNotice,
-            onClose = { controller.cancelMenuRequest(); controller.cancelAnnouncement(); controller.closeCallList(); controller.dismissNotice(); extrasOpen = false },
+            onClose = { controller.cancelMenuRequest(); controller.cancelAnnouncement(); controller.closeCallList(); controller.closeCtos(); controller.dismissNotice(); extrasOpen = false },
             onStaffMenu = if (door.isAccessControl) ({ controller.requestMenu(); extrasOpen = false }) else null,
             awaitingMenuCard = menuRequested,
+            ctosHelp = door.ctosHelp,
+            ctos = ctos,
+            onCtosBegin = controller::beginCtos,
+            onCtosSend = { destination, text -> scope.launch { controller.sendCtos(destination, text) } },
+            onCtosClose = controller::closeCtos,
         )
         else -> ExtrasEntry(onOpen = { extrasOpen = true })
     }

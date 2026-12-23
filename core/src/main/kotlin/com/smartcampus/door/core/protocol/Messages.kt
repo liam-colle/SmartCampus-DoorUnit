@@ -255,7 +255,30 @@ object DoorModes {
 
 /** What the server offers the person whose card opened the menu. */
 @Serializable
-data class CardMenu(val statuses: List<MenuStatus> = emptyList(), val canRevoke: Boolean = false, val canAnnounce: Boolean = false)
+data class CardMenu(val statuses: List<MenuStatus> = emptyList(), val canRevoke: Boolean = false, val canAnnounce: Boolean = false, val canAskCtos: Boolean = false)
+
+/** A place ctOS can give directions to, as the server lists it, so this unit keeps no list of its own. */
+@Serializable
+data class CtosPlace(val id: String, val label: String)
+
+/** What this terminal may offer from ctOS. Absent while the ctOS integration is off: nothing of it is shown then. */
+@Serializable
+data class CtosHelp(val kinds: List<String> = emptyList(), val places: List<CtosPlace> = emptyList())
+
+/** What can be asked of ctOS: [DIRECTIONS] is open to everyone, the other two need the card of an administrator or operator. */
+object CtosKinds {
+    const val DIRECTIONS = "directions"
+    const val ASK = "ask"
+    const val HELP = "help"
+}
+
+/** Where a request to ctOS stands, as the server reports it. */
+object CtosRequestStates {
+    const val SENT = "sent"
+    const val REFUSED = "refused"
+    const val ANSWERED = "answered"
+    const val DECLINED = "declined"
+}
 
 /** Another door terminal this one may call, and whether it is connected right now. */
 @Serializable
@@ -292,6 +315,10 @@ sealed interface ServerMessage {
     /** [message] is the end-of-emergency notice, shown for [noticeSeconds] (the screen's own default when absent). */
     data class EmergencyClear(override val id: String, val emergencyId: String, val message: String? = null, val noticeSeconds: Int? = null) : ServerMessage
     data class CtosScreenSet(override val id: String, val value: CtosScreen) : ServerMessage
+    /** [help] is null when ctOS is off: the buttons of ctOS go away. */
+    data class CtosHelpSet(override val id: String, val help: CtosHelp?) : ServerMessage
+    /** What became of a request to ctOS ([ref] is its id). Not a command: an answer that arrives late is one nobody waits for. */
+    data class CtosRequestResult(override val id: String, val ref: String, val state: String, val message: String?) : ServerMessage
     /** The next picture of a live ctOS screen, a JPEG. Not a command: never stored nor acknowledged, a missed one is just missed. */
     class CtosScreenFrame(override val id: String, val screenId: String, val jpeg: ByteArray) : ServerMessage
     data class CtosScreenDraw(override val id: String, val screenId: String, val strokes: List<CtosStroke>, val clear: Boolean = false) : ServerMessage
@@ -406,6 +433,8 @@ private fun decode(id: String, type: String, payload: JsonObject): ServerMessage
             payload["noticeSeconds"]?.jsonPrimitive?.long?.toInt(),
         )
         "ctos.screen.set" -> ServerMessage.CtosScreenSet(id, payload.decode())
+        "ctos.help.set" -> ServerMessage.CtosHelpSet(id, payload["help"]?.takeIf { it is JsonObject }?.jsonObject?.decode<CtosHelp>())
+        "ctos.request.result" -> ServerMessage.CtosRequestResult(id, payload["ref"]!!.jsonPrimitive.content, payload["state"]!!.jsonPrimitive.content, payload["message"]?.jsonPrimitive?.contentOrNull)
         "ctos.screen.draw" -> ServerMessage.CtosScreenDraw(
             id,
             payload["screenId"]!!.jsonPrimitive.content,
@@ -513,6 +542,12 @@ const val LIVE_MAX_CHUNK_BYTES = 8_000
 
 /** Live voice is 16 kHz mono 16-bit PCM. */
 const val LIVE_SAMPLE_RATE = 16_000
+
+fun ctosRequestPayload(kind: String, destination: String? = null, text: String? = null): JsonObject = buildJsonObject {
+    put("kind", kind)
+    destination?.let { put("destination", it) }
+    text?.let { put("text", it) }
+}
 
 fun callRequestPayload(target: String): JsonObject = buildJsonObject { put("target", target) }
 

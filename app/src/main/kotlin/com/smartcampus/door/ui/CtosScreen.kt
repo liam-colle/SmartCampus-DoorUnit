@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -170,9 +171,9 @@ private fun CtosPicture(screen: CtosScreen, frame: ByteArray?, mediaFile: java.i
         return
     }
     val waiting = when (screen.kind) {
-        CtosScreenKinds.LIVE -> "Waiting for the picture…"
-        CtosScreenKinds.IMAGE -> if (screen.media != null) "Loading the picture…" else null
-        CtosScreenKinds.VIDEO -> "This screen cannot play a video"
+        CtosScreenKinds.LIVE -> stringResource(R.string.waiting_picture)
+        CtosScreenKinds.IMAGE -> if (screen.media != null) stringResource(R.string.loading_picture) else null
+        CtosScreenKinds.VIDEO -> stringResource(R.string.no_video)
         else -> null
     } ?: return
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
