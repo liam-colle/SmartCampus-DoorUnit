@@ -1,10 +1,37 @@
 package com.smartcampus.door.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.smartcampus.door.R
+import com.smartcampus.door.core.CTOS_TEXT_MAX
+import com.smartcampus.door.core.CtosRequestState
+import com.smartcampus.door.core.CtosStep
+import com.smartcampus.door.core.protocol.CtosHelp
+import com.smartcampus.door.core.protocol.CtosKinds
+import com.smartcampus.door.core.protocol.CtosRequestStates
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,6 +78,9 @@ import kotlinx.coroutines.delay
 private const val IDLE_CLOSE_MS = 30_000L
 private const val ANNOUNCER_IDLE_CLOSE_MS = 60_000L
 
+/** How long the answer of ctOS stays on the screen. */
+private const val CTOS_DONE_MS = 20_000L
+
 /** The swipe starts within this distance (dp) of the right edge and goes at least [SWIPE_DP] towards the middle. */
 private const val EDGE_DP = 40
 private const val SWIPE_DP = 100
@@ -89,8 +119,10 @@ fun ExtrasEntry(onOpen: () -> Unit) {
 }
 
 /**
- * The extra features: an intercom call to another door terminal, and a live announcement. The announcement needs a card first,
- * checked by the server (see `DoorController.intercom`): this screen only says "hold your card" while it waits.
+ * The side menu: a grid of tiles, each with an icon and the words for what it does, that reflows by itself for a phone held upright
+ * or on its side. It takes its colours, corners and type from the theme the server sent, so it looks like the rest of the door.
+ * The ctOS tiles exist only while the server says ctOS is on ([ctosHelp] non-null). The announcement needs a card first, checked
+ * by the server (see `DoorController.intercom`): this screen only says "hold your card" while it waits.
  */
 @Composable
 fun ExtrasMenu(
@@ -105,11 +137,23 @@ fun ExtrasMenu(
     /** Only for a unit in access control mode, where a card asks to pass: the menu has to be asked for first. */
     onStaffMenu: (() -> Unit)? = null,
     awaitingMenuCard: Boolean = false,
+    ctosHelp: CtosHelp? = null,
+    ctos: CtosRequestState? = null,
+    onCtosBegin: (String) -> Unit = {},
+    onCtosSend: (destination: String?, text: String?) -> Unit = { _, _ -> },
+    onCtosClose: () -> Unit = {},
 ) {
     var touches by remember { mutableIntStateOf(0) }
     LaunchedEffect(touches) {
         delay(IDLE_CLOSE_MS)
         onClose()
+    }
+    // An answer from ctOS stays long enough to be read, then the screen goes back to the grid.
+    LaunchedEffect(ctos?.step, ctos?.message) {
+        if (ctos?.step == CtosStep.DONE) {
+            delay(CTOS_DONE_MS)
+            onCtosClose()
+        }
     }
     Box(
         Modifier
@@ -125,47 +169,168 @@ fun ExtrasMenu(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             when {
-                awaitingMenuCard -> {
-                    Text("Staff menu", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Hold your card against the reader to open the menu. It will not open the door.", fontSize = 18.sp)
-                    OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
-                }
-                intercom.awaitingCard -> {
-                    Text("Announcement", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Hold your card against the reader to make an announcement.", fontSize = 18.sp)
-                    intercom.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    OutlinedButton(onClick = onCancelAnnounce, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
-                }
-                intercom.choosingPeer -> {
-                    Text("Intercom", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                    val peers = intercom.peers
-                    when {
-                        peers == null -> Text("Looking for terminals…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        peers.isEmpty() -> Text("There is no other terminal to call.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else -> Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            peers.forEach { peer ->
-                                OutlinedButton(onClick = { onCallPeer(peer) }, enabled = peer.online, modifier = Modifier.fillMaxWidth()) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                                        Box(Modifier.size(12.dp).clip(CircleShape).background(if (peer.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline))
-                                        Text(if (peer.online) peer.name else "${peer.name} (offline)", fontSize = 18.sp)
-                                    }
-                                }
-                            }
-                        }
+                awaitingMenuCard -> Panel(stringResource(R.string.staff_menu), stringResource(R.string.hold_card_menu), onBack = onClose, backLabel = stringResource(R.string.cancel))
+                intercom.awaitingCard -> Panel(stringResource(R.string.announcement), stringResource(R.string.hold_card_announce), error = intercom.error, onBack = onCancelAnnounce, backLabel = stringResource(R.string.cancel))
+                intercom.choosingPeer -> PeerList(intercom, onCallPeer, onCloseList)
+                ctos != null -> CtosFlow(ctos, ctosHelp, onCtosSend, onCtosClose)
+                else -> Grid(intercom, onIntercom, onAnnounce, onStaffMenu, ctosHelp, onCtosBegin, onDismissNotice, onClose)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(title: String, trailing: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        trailing()
+    }
+}
+
+/** One screen of words with a way back: the waiting-for-a-card states. */
+@Composable
+private fun Panel(title: String, body: String, error: String? = null, onBack: () -> Unit, backLabel: String) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+        TileCard(Modifier.fillMaxWidth().padding(4.dp)) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text(body, style = MaterialTheme.typography.bodyLarge)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) { Text(backLabel) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.PeerList(intercom: IntercomState, onCallPeer: (CallPeer) -> Unit, onCloseList: () -> Unit) {
+    Header(stringResource(R.string.intercom))
+    val peers = intercom.peers
+    when {
+        peers == null -> Text(stringResource(R.string.looking_for_terminals), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        peers.isEmpty() -> Text(stringResource(R.string.no_other_terminal), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(peers) { peer ->
+                TileCard(Modifier.fillMaxWidth(), enabled = peer.online, onClick = { onCallPeer(peer) }) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(if (peer.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline))
+                        Text(if (peer.online) peer.name else stringResource(R.string.peer_offline, peer.name), style = MaterialTheme.typography.titleMedium)
                     }
-                    OutlinedButton(onClick = onCloseList, modifier = Modifier.fillMaxWidth()) { Text("Back") }
-                }
-                else -> {
-                    Text("More", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                    intercom.callNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    ExtraButton("Intercom", Icons.Filled.Call, onClick = { onDismissNotice(); onIntercom() })
-                    ExtraButton("Make an announcement", Icons.Filled.Mic, onClick = onAnnounce)
-                    onStaffMenu?.let { ExtraButton("Staff menu", Icons.Filled.Build, onClick = it) }
-                    OutlinedButton(onClick = { onDismissNotice(); onClose() }, modifier = Modifier.fillMaxWidth()) { Text("Close") }
                 }
             }
+        }
+    }
+    OutlinedButton(onClick = onCloseList, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) { Text(stringResource(R.string.back)) }
+}
+
+/** The tiles. Adaptive columns: two on an upright phone, more on its side, always at least the width of a finger-sized tile. */
+@Composable
+private fun ColumnScope.Grid(
+    intercom: IntercomState,
+    onIntercom: () -> Unit,
+    onAnnounce: () -> Unit,
+    onStaffMenu: (() -> Unit)?,
+    ctosHelp: CtosHelp?,
+    onCtosBegin: (String) -> Unit,
+    onDismissNotice: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Header(stringResource(R.string.menu_title)) {
+        IconButton(onClick = { onDismissNotice(); onClose() }) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close)) }
+    }
+    intercom.callNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 150.dp),
+        modifier = Modifier.weight(1f),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { Tile(stringResource(R.string.intercom), stringResource(R.string.intercom_hint), Icons.Filled.Call) { onDismissNotice(); onIntercom() } }
+        item { Tile(stringResource(R.string.announcement), stringResource(R.string.announcement_hint), Icons.Filled.Mic, onClick = onAnnounce) }
+        onStaffMenu?.let { open -> item { Tile(stringResource(R.string.staff_menu), stringResource(R.string.staff_menu_hint), Icons.Filled.Build, onClick = open) } }
+        if (ctosHelp != null && ctosHelp.kinds.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text("ctOS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
+            if (CtosKinds.DIRECTIONS in ctosHelp.kinds) item { Tile(stringResource(R.string.directions), stringResource(R.string.directions_hint), Icons.Filled.Place) { onCtosBegin(CtosKinds.DIRECTIONS) } }
+            if (CtosKinds.ASK in ctosHelp.kinds) item { Tile(stringResource(R.string.ask_ai), stringResource(R.string.ask_ai_hint), Icons.Filled.AutoAwesome, locked = true) { onCtosBegin(CtosKinds.ASK) } }
+            if (CtosKinds.HELP in ctosHelp.kinds) item { Tile(stringResource(R.string.other_help), stringResource(R.string.other_help_hint), Icons.Filled.SupportAgent, locked = true) { onCtosBegin(CtosKinds.HELP) } }
+        }
+    }
+}
+
+/** A bordered, rounded surface in the theme's own colours and corner radius. */
+@Composable
+private fun TileCard(modifier: Modifier = Modifier, enabled: Boolean = true, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    val shape = MaterialTheme.shapes.large
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface)
+    if (onClick == null) Card(modifier, shape = shape, border = border, colors = colors) { content() }
+    else Card(onClick = onClick, modifier = modifier, enabled = enabled, shape = shape, border = border, colors = colors) { content() }
+}
+
+@Composable
+private fun Tile(title: String, hint: String, icon: ImageVector, locked: Boolean = false, onClick: () -> Unit) {
+    TileCard(Modifier.fillMaxWidth().heightIn(min = 128.dp), onClick = onClick) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                // The icon sits in a chip tinted with the accent, as everywhere in SmartCampus.
+                Box(
+                    Modifier.size(44.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                if (locked) Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.card_needed), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The steps of a request to ctOS, one screen each. */
+@Composable
+private fun ColumnScope.CtosFlow(ctos: CtosRequestState, help: CtosHelp?, onSend: (String?, String?) -> Unit, onClose: () -> Unit) {
+    val title = stringResource(when (ctos.kind) { CtosKinds.DIRECTIONS -> R.string.directions; CtosKinds.ASK -> R.string.ask_ai; else -> R.string.other_help })
+    when (ctos.step) {
+        CtosStep.AWAIT_CARD -> Panel(title, stringResource(R.string.hold_card_ctos), error = ctos.message, onBack = onClose, backLabel = stringResource(R.string.cancel))
+        CtosStep.SENDING -> Panel(title, stringResource(R.string.waiting_ctos), onBack = onClose, backLabel = stringResource(R.string.cancel))
+        CtosStep.DONE -> Panel(
+            title,
+            ctos.message ?: stringResource(if (ctos.result == CtosRequestStates.DECLINED) R.string.ctos_declined else R.string.ctos_answered),
+            onBack = onClose,
+            backLabel = stringResource(R.string.close),
+        )
+        CtosStep.PICK_PLACE -> {
+            var filter by remember { mutableStateOf("") }
+            Header(title)
+            OutlinedTextField(filter, { filter = it }, singleLine = true, label = { Text(stringResource(R.string.where_to)) }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium)
+            ctos.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            val places = help?.places.orEmpty().filter { it.label.contains(filter, ignoreCase = true) }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(places) { place ->
+                    TileCard(Modifier.fillMaxWidth(), onClick = { onSend(place.id, null) }) {
+                        Text(place.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+                    }
+                }
+            }
+            OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) { Text(stringResource(R.string.cancel)) }
+        }
+        CtosStep.TYPE -> {
+            var text by remember { mutableStateOf("") }
+            Header(title)
+            ctos.by?.let { Text(stringResource(R.string.signed_in_as, it), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            OutlinedTextField(
+                text,
+                { text = it.take(CTOS_TEXT_MAX) },
+                label = { Text(stringResource(if (ctos.kind == CtosKinds.ASK) R.string.your_question else R.string.what_you_need)) },
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 120.dp),
+                shape = MaterialTheme.shapes.medium,
+            )
+            ctos.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(onClick = { onSend(null, text) }, enabled = text.isNotBlank(), modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) { Text(stringResource(R.string.send)) }
+            OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) { Text(stringResource(R.string.cancel)) }
         }
     }
 }
@@ -192,35 +357,25 @@ fun CallScreen(call: CallSession, onNeedMicrophone: () -> Unit, onAnswer: () -> 
             Text(call.peer, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
             when (call.phase) {
                 CallPhase.CALLING -> {
-                    Text("Calling…", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedButton(onClick = onHangUp, modifier = Modifier.fillMaxWidth()) { Text("Cancel", fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
+                    Text(stringResource(R.string.calling), fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = onHangUp, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.cancel), fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
                 }
                 CallPhase.INCOMING -> {
-                    Text("Intercom call", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Your microphone opens only if you answer.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = onAnswer, modifier = Modifier.fillMaxWidth()) { Text("Answer", fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
-                    OutlinedButton(onClick = onDecline, modifier = Modifier.fillMaxWidth()) { Text("Decline", fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
+                    Text(stringResource(R.string.intercom_call), fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.mic_only_if_answer), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = onAnswer, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.answer), fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
+                    OutlinedButton(onClick = onDecline, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.decline), fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
                 }
-                CallPhase.CONNECTING -> Text("Connecting…", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CallPhase.CONNECTING -> Text(stringResource(R.string.connecting), fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 CallPhase.ACTIVE -> {
-                    Text("Intercom %d:%02d".format(seconds / 60, seconds % 60), fontSize = 22.sp)
+                    Text(stringResource(R.string.intercom_timer, seconds / 60, seconds % 60), fontSize = 22.sp)
                     Button(
                         onClick = onHangUp,
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    ) { Text("Hang up", fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
+                    ) { Text(stringResource(R.string.hang_up), fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ExtraButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-            Icon(icon, contentDescription = null)
-            Text(label, fontSize = 18.sp)
         }
     }
 }
@@ -265,26 +420,26 @@ fun AnnouncerScreen(name: String, intercom: IntercomState, onGoOnAir: () -> Unit
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Announcement", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.announcement), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             Text(name, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
             if (intercom.onAir) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error))
-                    Text("On air %d:%02d".format(seconds / 60, seconds % 60), fontSize = 22.sp)
+                    Text(stringResource(R.string.on_air_timer, seconds / 60, seconds % 60), fontSize = 22.sp)
                 }
-                Text("Speaking to ${intercom.screens} screen${if (intercom.screens == 1) "" else "s"}.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(pluralStringResource(R.plurals.speaking_to, intercom.screens, intercom.screens), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(
                     onClick = onGoOffAir,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) { Text("Stop", fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
+                ) { Text(stringResource(R.string.stop), fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp)) }
             } else {
-                Text("The screens play a chime, then your voice. Speak when it says On air.", fontSize = 16.sp)
+                Text(stringResource(R.string.announce_instructions), fontSize = 16.sp)
                 intercom.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Button(onClick = onGoOnAir, enabled = !intercom.starting, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (intercom.starting) "Connecting…" else "Go on air", fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
+                    Text(if (intercom.starting) stringResource(R.string.connecting) else stringResource(R.string.go_on_air), fontSize = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
                 }
-                OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+                OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.done)) }
             }
         }
     }

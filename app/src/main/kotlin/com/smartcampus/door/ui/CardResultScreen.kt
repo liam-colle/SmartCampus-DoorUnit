@@ -15,6 +15,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.smartcampus.door.R
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,33 +46,35 @@ private class Verdict(val icon: ImageVector, val color: Color, val title: String
  * The card was read, so say so, and say whether it was accepted. Every outcome has its own wording:
  * a card whose number was read is never reported as "not recognised" (it is simply not registered).
  */
+@Composable
 private fun verdictFor(card: CardEvent): Verdict {
     val name = card.name?.takeIf { it.isNotBlank() }
     return when (card.outcome) {
-        OUTCOME_PASS_GRANTED -> Verdict(Icons.Filled.Check, Granted, "Access granted", name?.let { "Welcome, $it" } ?: if (card.offline) "Checked offline" else "Come in")
-        OUTCOME_PASS_REFUSED -> Verdict(Icons.Filled.Close, Denied, "Access refused", refusalDetail(card.reason))
-        OUTCOME_CHECKING -> Verdict(Icons.Filled.Nfc, Color(0xFF8A9A92), "Card read", "Checking…")
-        CardOutcome.MAINTENANCE -> Verdict(Icons.Filled.Check, Granted, "Access granted", name?.let { "$it, opening maintenance" } ?: "Opening maintenance")
-        CardOutcome.RECOGNISED -> Verdict(Icons.Filled.Check, Granted, "Access granted", name?.let { "Welcome, $it" } ?: "Welcome")
-        CardOutcome.CAPTURED -> Verdict(Icons.Filled.Check, Granted, "Card read", "Added to the registration")
-        CardOutcome.DUPLICATE -> Verdict(Icons.Filled.Close, Denied, "Already read", "This card was already added")
-        CardOutcome.ALREADY_REGISTERED -> Verdict(Icons.Filled.Close, Denied, "Already registered", "This card belongs to someone")
-        CardOutcome.DISABLED -> Verdict(Icons.Filled.Close, Denied, "Access denied", "This card is disabled")
-        CardOutcome.RATE_LIMITED -> Verdict(Icons.Filled.Close, Denied, "Access denied", "Too many cards, wait a moment")
-        OUTCOME_OFFLINE -> Verdict(Icons.Filled.Close, Denied, "Card read", "Offline: the card cannot be checked")
-        CardOutcome.UNKNOWN -> Verdict(Icons.Filled.Close, Denied, "Access denied", "This card is not registered")
-        else -> Verdict(Icons.Filled.Close, Denied, "Card read", "The server gave no answer we understand")
+        OUTCOME_PASS_GRANTED -> Verdict(Icons.Filled.Check, Granted, stringResource(R.string.access_granted), name?.let { stringResource(R.string.welcome_name, it) } ?: if (card.offline) stringResource(R.string.checked_offline) else stringResource(R.string.come_in))
+        OUTCOME_PASS_REFUSED -> Verdict(Icons.Filled.Close, Denied, stringResource(R.string.access_refused), refusalDetail(card.reason))
+        OUTCOME_CHECKING -> Verdict(Icons.Filled.Nfc, Color(0xFF8A9A92), stringResource(R.string.card_read), stringResource(R.string.checking))
+        CardOutcome.MAINTENANCE -> Verdict(Icons.Filled.Check, Granted, stringResource(R.string.access_granted), name?.let { stringResource(R.string.opening_maintenance_name, it) } ?: stringResource(R.string.opening_maintenance))
+        CardOutcome.RECOGNISED -> Verdict(Icons.Filled.Check, Granted, stringResource(R.string.access_granted), name?.let { stringResource(R.string.welcome_name, it) } ?: stringResource(R.string.welcome))
+        CardOutcome.CAPTURED -> Verdict(Icons.Filled.Check, Granted, stringResource(R.string.card_read), stringResource(R.string.added_registration))
+        CardOutcome.DUPLICATE -> Verdict(Icons.Filled.Close, Denied, stringResource(R.string.already_read), stringResource(R.string.card_already_added))
+        CardOutcome.ALREADY_REGISTERED -> Verdict(Icons.Filled.Close, Denied, stringResource(R.string.already_registered), stringResource(R.string.card_belongs))
+        CardOutcome.DISABLED -> Verdict(Icons.Filled.Close, Denied, stringResource(R.string.access_denied), stringResource(R.string.card_disabled))
+        CardOutcome.RATE_LIMITED -> Verdict(Icons.Filled.Close, Denied, stringResource(R.string.access_denied), stringResource(R.string.too_many_cards))
+        OUTCOME_OFFLINE -> Verdict(Icons.Filled.Close, Denied, stringResource(R.string.card_read), stringResource(R.string.offline_card))
+        CardOutcome.UNKNOWN -> Verdict(Icons.Filled.Close, Denied, stringResource(R.string.access_denied), stringResource(R.string.card_unknown))
+        else -> Verdict(Icons.Filled.Close, Denied, stringResource(R.string.card_read), stringResource(R.string.server_no_answer))
     }
 }
 
+@Composable
 private fun refusalDetail(reason: String?): String = when (reason) {
-    AccessReasons.UNKNOWN_CARD -> "This card may not open this door"
-    AccessReasons.DISABLED -> "This card is disabled"
-    AccessReasons.NO_RULE -> "Not allowed at this time"
-    AccessReasons.RATE_LIMITED -> "Too many cards, wait a moment"
-    AccessReasons.NO_CACHE, AccessReasons.CACHE_EXPIRED -> "Offline, and the access rules are no longer valid"
-    AccessReasons.CLOCK_INVALID -> "Offline, and the clock of this terminal cannot be trusted"
-    else -> "Not allowed"
+    AccessReasons.UNKNOWN_CARD -> stringResource(R.string.card_not_for_door)
+    AccessReasons.DISABLED -> stringResource(R.string.card_disabled)
+    AccessReasons.NO_RULE -> stringResource(R.string.not_allowed_now)
+    AccessReasons.RATE_LIMITED -> stringResource(R.string.too_many_cards)
+    AccessReasons.NO_CACHE, AccessReasons.CACHE_EXPIRED -> stringResource(R.string.offline_rules_expired)
+    AccessReasons.CLOCK_INVALID -> stringResource(R.string.offline_clock)
+    else -> stringResource(R.string.not_allowed)
 }
 
 /** Full-screen confirmation of a card read. Shown briefly before the maintenance menu opens. */

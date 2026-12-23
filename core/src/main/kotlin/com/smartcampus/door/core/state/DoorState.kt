@@ -2,6 +2,7 @@ package com.smartcampus.door.core.state
 
 import com.smartcampus.door.core.protocol.Announcement
 import com.smartcampus.door.core.protocol.AudioSettings
+import com.smartcampus.door.core.protocol.CtosHelp
 import com.smartcampus.door.core.protocol.DisplayConfig
 import com.smartcampus.door.core.protocol.DoorModes
 import com.smartcampus.door.core.protocol.CtosScreen
@@ -61,6 +62,10 @@ data class DoorState(
     val reservations: ReservationList? = null,
     /** A screen of ctOS, shown over the room sign and under an emergency. Persisted so a restart keeps it until it ends. */
     val ctosScreen: CtosScreen? = null,
+    /** What the unit offers from ctOS (directions, the AI, other help). Null while the integration is off. Persisted for an outage. */
+    val ctosHelp: CtosHelp? = null,
+    /** The language the server chose for the campus ("fr", "en"). Null until it says, then the phone's own. */
+    val locale: String? = null,
     /** Set when an emergency ended with a message. Persisted so a restart inside the window still shows it. */
     val endNotice: EndNotice? = null,
     /** serverTime - deviceTime at the last session.ready. Expiry uses it so a wrong device clock cannot show stale announcements. */
@@ -114,6 +119,8 @@ data class DoorState(
             reservations = field("reservations") { protocolJson.decodeFromJsonElement<ReservationList>(it) } ?: reservations,
             // Complete state too: no ctOS screen in it means it was closed, even if the command was missed.
             ctosScreen = desired["ctosScreen"]?.takeIf { it is JsonObject }?.let { runCatching { protocolJson.decodeFromJsonElement<CtosScreen>(it) }.getOrNull() },
+            locale = desired["locale"]?.jsonPrimitive?.contentOrNull?.takeIf { it.length in 2..8 } ?: locale,
+            ctosHelp = desired["ctosHelp"]?.takeIf { it is JsonObject }?.let { runCatching { protocolJson.decodeFromJsonElement<CtosHelp>(it) }.getOrNull() },
             // A new alert replaces any end notice; without one, a notice from before the outage stays until it is due.
             endNotice = if (desired["emergency"] is JsonObject) null else endNotice,
             // Same rule: a desired state without a registration window means it ended.
@@ -142,6 +149,7 @@ data class DoorState(
             is ServerMessage.AnnounceClear -> copy(announcements = announcements - message.announcementId)
             is ServerMessage.EmergencySet -> copy(emergency = message.value, endNotice = null)
             is ServerMessage.CtosScreenSet -> copy(ctosScreen = message.value)
+            is ServerMessage.CtosHelpSet -> copy(ctosHelp = message.help)
             // Strokes for a screen that is not the open one (it was closed or replaced meanwhile) are dropped.
             is ServerMessage.CtosScreenDraw ->
                 if (ctosScreen?.screenId == message.screenId) {

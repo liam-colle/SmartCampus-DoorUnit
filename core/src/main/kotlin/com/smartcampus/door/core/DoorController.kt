@@ -31,6 +31,9 @@ import com.smartcampus.door.core.net.LinkEvent
 import com.smartcampus.door.core.net.MessageSink
 import com.smartcampus.door.core.protocol.CardOutcome
 import com.smartcampus.door.core.protocol.CardMenu
+import com.smartcampus.door.core.protocol.CtosKinds
+import com.smartcampus.door.core.protocol.CtosRequestStates
+import com.smartcampus.door.core.protocol.ctosRequestPayload
 import com.smartcampus.door.core.protocol.Emergency
 import com.smartcampus.door.core.protocol.Theme
 import com.smartcampus.door.core.protocol.ThemeFont
@@ -139,6 +142,9 @@ const val OUTCOME_PASS_REFUSED = "pass.refused"
 fun isAccessGranted(outcome: String): Boolean =
     outcome == OUTCOME_PASS_GRANTED || outcome == CardOutcome.MAINTENANCE || outcome == CardOutcome.RECOGNISED || outcome == CardOutcome.CAPTURED
 
+/** The server takes at most this much text in a request to ctOS. */
+const val CTOS_TEXT_MAX = 200
+
 /** What the server said about the last menu action; the menu shows it under the buttons. */
 data class ActionOutcome(val action: String, val ok: Boolean, val error: String?)
 
@@ -147,6 +153,21 @@ enum class CallPhase { CALLING, INCOMING, CONNECTING, ACTIVE }
 
 /** A call this terminal is part of. [peer] is the other terminal's name as a person knows it (its room). */
 data class CallSession(val callId: String, val peer: String, val phase: CallPhase)
+
+/** Where a visitor's request to ctOS is. [kind] is one of [CtosKinds]; the advanced kinds first wait for a card ([awaitingCard]). */
+enum class CtosStep { PICK_PLACE, AWAIT_CARD, TYPE, SENDING, DONE }
+
+/**
+ * The ctOS side of the terminal. [by] is who the card said they are, once the advanced kinds were allowed. [result] is the state the
+ * server reported ([CtosRequestStates]) and [message] its words, or ctOS's answer: the screen says them and closes by itself.
+ */
+data class CtosRequestState(
+    val kind: String,
+    val step: CtosStep,
+    val by: String? = null,
+    val result: String? = null,
+    val message: String? = null,
+)
 
 /**
  * The intercom side of the terminal. [awaitingCard]: "Announcement" was chosen and the person has not presented their card yet.
@@ -206,6 +227,8 @@ class DoorController(
     private val _intercom = MutableStateFlow(IntercomState())
     /** The id of this terminal's own `live.start` while it is waiting for an answer or on the air; also the id of its stream. */
     private var announceId: String? = null
+    private var ctosRequestId: String? = null
+    private val _ctos = MutableStateFlow<CtosRequestState?>(null)
     private var outgoing: Channel<ByteArray>? = null
     private var sender: Job? = null
     private var directoryId: String? = null
@@ -233,6 +256,9 @@ class DoorController(
     val fonts: StateFlow<Map<String, File>> = _fonts.asStateFlow()
 
     val intercom: StateFlow<IntercomState> = _intercom.asStateFlow()
+
+    /** The request to ctOS in progress, if the visitor started one. */
+    val ctos: StateFlow<CtosRequestState?> = _ctos.asStateFlow()
 
     /** The latest picture of the live ctOS screen that is open. */
     val ctosFrame: StateFlow<CtosFrame?> = _ctosFrame.asStateFlow()
@@ -425,6 +451,15 @@ class DoorController(
         val event = CardEvent(result.outcome, result.name, now)
         _lastCard.value = event
         playTone(if (event.granted) CardTone.GRANTED else CardTone.DENIED)
+        // An advanced request to ctOS was chosen first: the card is the clearance for it, not a menu.
+        _ctos.value?.takeIf { it.step == CtosStep.AWAIT_CARD && _door.value.emergency == null }?.let { asked ->
+            if (result.outcome == CardOutcome.MAINTENANCE && result.menu?.canAskCtos == true) {
+                _ctos.value = asked.copy(step = CtosStep.TYPE, by = result.name, message = null)
+            } else {
+                _ctos.value = asked.copy(message = "This card cannot use this")
+            }
+            return
+        }
         // "Announcement" was chosen first: the card is for that, not for the maintenance menu.
         if (_intercom.value.awaitingCard && _door.value.emergency == null) {
             if (result.outcome == CardOutcome.MAINTENANCE && result.menu?.canAnnounce == true) {
@@ -458,6 +493,7 @@ class DoorController(
             is ServerMessage.LiveChunk -> return if (hearing) live.write(message.pcm) else Unit
             is ServerMessage.LiveEnd -> return if (message.streamId == announceId) onServerEndedAnnouncement() else stopHearing()
             is ServerMessage.IntercomResult -> return handleIntercomResult(message)
+            is ServerMessage.CtosRequestResult -> return handleCtosResult(message)
             is ServerMessage.CallDirectory -> return handleDirectory(message)
             is ServerMessage.CallIncoming -> return handleIncoming(message)
             is ServerMessage.CallState -> return handleCallState(message)
@@ -703,6 +739,46 @@ class DoorController(
         outgoing?.close()
         outgoing = null
         return sender.also { sender = null }
+    }
+
+    /** Starts a request to ctOS. Directions are for everyone; the others first need a card the server accepts for it. */
+    fun beginCtos(kind: String) {
+        if (_door.value.ctosHelp?.kinds?.contains(kind) != true || _intercom.value.call != null) return
+        _ctos.value = CtosRequestState(kind, if (kind == CtosKinds.DIRECTIONS) CtosStep.PICK_PLACE else CtosStep.AWAIT_CARD)
+    }
+
+    fun closeCtos() {
+        ctosRequestId = null
+        _ctos.value = null
+    }
+
+    /** Sends the request: [destination] for directions (an id of the server's list), [text] for the others. */
+    suspend fun sendCtos(destination: String? = null, text: String? = null) {
+        val asked = _ctos.value ?: return
+        val sink = session
+        if (sink == null) {
+            _ctos.value = asked.copy(message = "Not connected to the server")
+            return
+        }
+        val id = newUlid(clock())
+        ctosRequestId = id
+        _ctos.value = asked.copy(step = CtosStep.SENDING, message = null, result = null)
+        sink.send("ctos.request", ctosRequestPayload(asked.kind, destination, text?.trim()?.take(CTOS_TEXT_MAX)), id)
+    }
+
+    private fun handleCtosResult(result: ServerMessage.CtosRequestResult) {
+        if (result.ref != ctosRequestId) return
+        val asked = _ctos.value ?: return
+        // `sent` only says that ctOS has it: the screen keeps waiting for its answer.
+        val done = result.state != CtosRequestStates.SENT
+        if (result.state == CtosRequestStates.REFUSED) {
+            // Back to where the visitor can try again, with the server's words.
+            _ctos.value = asked.copy(step = if (asked.kind == CtosKinds.DIRECTIONS) CtosStep.PICK_PLACE else CtosStep.TYPE, result = result.state, message = result.message)
+            playTone(CardTone.DENIED)
+            return
+        }
+        _ctos.value = asked.copy(step = if (done) CtosStep.DONE else CtosStep.SENDING, result = result.state, message = result.message)
+        if (done) ctosRequestId = null
     }
 
     private fun handleIntercomResult(result: ServerMessage.IntercomResult) {
