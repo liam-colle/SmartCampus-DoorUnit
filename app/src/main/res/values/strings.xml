@@ -105,4 +105,22 @@
         <item quantity="one">Speaking to %1$d screen.</item>
         <item quantity="other">Speaking to %1$d screens.</item>
     </plurals>
+    <string name="connect_door">Connect this door unit</string>
+    <string name="setup_intro">Scan the QR code shown in the console (Devices, Provision a device), or enter the server address and fetch its key. The terminal only talks to a server that proves it owns that key.</string>
+    <string name="scan_qr">Scan the QR code</string>
+    <string name="server_address">Server address</string>
+    <string name="fetch_key">Fetch the key from the server</string>
+    <string name="paste_key">Or paste the server public key (base64)</string>
+    <string name="name_optional">Name shown to the admin (optional)</string>
+    <string name="ask_connect">Ask to connect</string>
+    <string name="trust_intro">The server presented this key. Check that its fingerprint matches the one in the console, then trust it.</string>
+    <string name="trust_server">Trust this server</string>
+    <string name="sending_request">Sending the connection request…</string>
+    <string name="waiting_approval">Waiting for an administrator to approve this device</string>
+    <string name="request_denied">The request was denied. Ask an administrator, then reset this terminal to try again.</string>
+    <string name="device_revoked">This device was revoked. Reset it to enroll again.</string>
+    <string name="approved">Approved</string>
+    <string name="key_fingerprint_label">Key fingerprint</string>
+    <string name="cannot_reach">Cannot reach the server: %1$s</string>
+    <string name="key_received">Server key received</string>
 </resources>
