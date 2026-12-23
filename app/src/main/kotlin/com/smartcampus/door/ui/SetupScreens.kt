@@ -20,6 +20,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.smartcampus.door.R
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -210,21 +212,21 @@ fun ProvisioningScreen(error: String?, onSubmit: (url: String, serverKey: String
     ) {
         Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Smart Campus", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Brand)
-            Text("Connect this door unit", fontSize = 20.sp)
+            Text(stringResource(R.string.connect_door), fontSize = 20.sp)
             Text(
-                "Scan the QR code shown in the console (Devices, Provision a device), or enter the server address and fetch its key. The terminal only talks to a server that proves it owns that key.",
+                stringResource(R.string.setup_intro),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(onClick = { scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the code shown in the console").setBeepEnabled(false).setOrientationLocked(false)) }) {
-                Text("Scan the QR code")
+                Text(stringResource(R.string.scan_qr))
             }
             if (scanError != null) Text(scanError!!, color = MaterialTheme.colorScheme.error)
 
             OutlinedTextField(
                 url,
-                { url = it; if (keyFrom == "the server") { key = ""; keyFrom = null }; fetch = KeyFetch.Idle },
+                { url = it; if (keyFrom == "server") { key = ""; keyFrom = null }; fetch = KeyFetch.Idle },
                 Modifier.fillMaxWidth(),
-                label = { Text("Server address") },
+                label = { Text(stringResource(R.string.server_address)) },
                 singleLine = true,
                 placeholder = { Text("https://campus.example.org") },
             )
@@ -238,7 +240,7 @@ fun ProvisioningScreen(error: String?, onSubmit: (url: String, serverKey: String
                         }
                     },
                     enabled = url.isNotBlank() && fetch != KeyFetch.Loading,
-                ) { Text("Fetch the key from the server") }
+                ) { Text(stringResource(R.string.fetch_key)) }
             }
             when (val state = fetch) {
                 KeyFetch.Idle -> Unit
@@ -246,12 +248,12 @@ fun ProvisioningScreen(error: String?, onSubmit: (url: String, serverKey: String
                 is KeyFetch.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
                 is KeyFetch.Fetched -> FingerprintConfirmation(state.info) {
                     key = state.info.publicKey
-                    keyFrom = "the server"
+                    keyFrom = "server"
                     fetch = KeyFetch.Idle
                 }
             }
             if (keyFrom != null) {
-                Text("Server key received from $keyFrom", color = Brand)
+                Text(stringResource(R.string.key_received), color = Brand)
                 Text(
                     formatFingerprint(fingerprintOf(B64.decode(key.filterNot(Char::isWhitespace)))),
                     fontFamily = FontFamily.Monospace,
@@ -259,11 +261,11 @@ fun ProvisioningScreen(error: String?, onSubmit: (url: String, serverKey: String
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(), label = { Text("Or paste the server public key (base64)") }, minLines = 3, textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp))
+                OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.paste_key)) }, minLines = 3, textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp))
             }
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name shown to the admin (optional)") }, singleLine = true)
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.name_optional)) }, singleLine = true)
             if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
-            Button(onClick = { onSubmit(url, key, name) }, enabled = url.isNotBlank() && key.isNotBlank()) { Text("Ask to connect") }
+            Button(onClick = { onSubmit(url, key, name) }, enabled = url.isNotBlank() && key.isNotBlank()) { Text(stringResource(R.string.ask_connect)) }
         }
     }
 }
@@ -272,9 +274,9 @@ fun ProvisioningScreen(error: String?, onSubmit: (url: String, serverKey: String
 @Composable
 private fun FingerprintConfirmation(info: ServerKeyInfo, onTrust: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("The server presented this key. Check that its fingerprint matches the one in the console, then trust it.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.trust_intro), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(formatFingerprint(info.fingerprint), fontFamily = FontFamily.Monospace, fontSize = 16.sp)
-        Button(onClick = onTrust) { Text("Trust this server") }
+        Button(onClick = onTrust) { Text(stringResource(R.string.trust_server)) }
     }
 }
 
@@ -285,15 +287,15 @@ fun EnrollmentScreen(state: AppPhase.Enrolling, onReset: () -> Unit) {
         Text("Smart Campus", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Brand)
         Spacer(Modifier.height(16.dp))
         when (val phase = state.phase) {
-            EnrollPhase.Requesting -> Text("Sending the connection request…", fontSize = 20.sp)
-            is EnrollPhase.Waiting -> Text("Waiting for an administrator to approve this device", fontSize = 20.sp)
-            is EnrollPhase.Failed -> Text("Cannot reach the server: ${phase.message}", fontSize = 18.sp, color = MaterialTheme.colorScheme.error)
-            EnrollPhase.Denied -> Text("The request was denied. Ask an administrator, then reset this terminal to try again.", fontSize = 18.sp, color = MaterialTheme.colorScheme.error)
-            EnrollPhase.Revoked -> Text("This device was revoked. Reset it to enroll again.", fontSize = 18.sp, color = MaterialTheme.colorScheme.error)
-            is EnrollPhase.Approved -> Text("Approved")
+            EnrollPhase.Requesting -> Text(stringResource(R.string.sending_request), fontSize = 20.sp)
+            is EnrollPhase.Waiting -> Text(stringResource(R.string.waiting_approval), fontSize = 20.sp)
+            is EnrollPhase.Failed -> Text(stringResource(R.string.cannot_reach, phase.message), fontSize = 18.sp, color = MaterialTheme.colorScheme.error)
+            EnrollPhase.Denied -> Text(stringResource(R.string.request_denied), fontSize = 18.sp, color = MaterialTheme.colorScheme.error)
+            EnrollPhase.Revoked -> Text(stringResource(R.string.device_revoked), fontSize = 18.sp, color = MaterialTheme.colorScheme.error)
+            is EnrollPhase.Approved -> Text(stringResource(R.string.approved))
         }
         Spacer(Modifier.height(24.dp))
-        Text("Key fingerprint", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.key_fingerprint_label), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(state.fingerprint, fontFamily = FontFamily.Monospace, fontSize = 15.sp, modifier = Modifier.widthIn(max = 640.dp))
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

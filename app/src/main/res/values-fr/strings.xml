@@ -105,4 +105,22 @@
         <item quantity="one">Vous parlez sur %1$d écran.</item>
         <item quantity="other">Vous parlez sur %1$d écrans.</item>
     </plurals>
+    <string name="connect_door">Connecter cette porte</string>
+    <string name="setup_intro">Scannez le QR code affiché dans la console (Appareils, Préparer un appareil), ou saisissez l’adresse du serveur et récupérez sa clé. Le terminal ne parle qu’à un serveur qui prouve posséder cette clé.</string>
+    <string name="scan_qr">Scanner le QR code</string>
+    <string name="server_address">Adresse du serveur</string>
+    <string name="fetch_key">Récupérer la clé auprès du serveur</string>
+    <string name="paste_key">Ou collez la clé publique du serveur (base64)</string>
+    <string name="name_optional">Nom affiché à l’administrateur (facultatif)</string>
+    <string name="ask_connect">Demander la connexion</string>
+    <string name="trust_intro">Le serveur a présenté cette clé. Vérifiez que son empreinte correspond à celle de la console, puis faites-lui confiance.</string>
+    <string name="trust_server">Faire confiance à ce serveur</string>
+    <string name="sending_request">Envoi de la demande de connexion…</string>
+    <string name="waiting_approval">En attente de l’approbation de cet appareil par un administrateur</string>
+    <string name="request_denied">La demande a été refusée. Voyez avec un administrateur, puis réinitialisez ce terminal pour réessayer.</string>
+    <string name="device_revoked">Cet appareil a été révoqué. Réinitialisez-le pour vous enrôler de nouveau.</string>
+    <string name="approved">Approuvé</string>
+    <string name="key_fingerprint_label">Empreinte de la clé</string>
+    <string name="cannot_reach">Serveur injoignable : %1$s</string>
+    <string name="key_received">Clé du serveur reçue</string>
 </resources>
